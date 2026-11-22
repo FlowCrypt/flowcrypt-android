@@ -310,6 +310,13 @@ ksp {
   arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// The per-variant release tasks are registered in onVariants below. Their
+// providers are collected here so the aggregate tasks used by
+// script/prod-release.sh (checkReleaseBuildsSize, renameReleaseBuilds) can
+// depend on all of them.
+val releaseApkSizeCheckTasks = mutableListOf<TaskProvider<Task>>()
+val releaseBuildRenameTasks = mutableListOf<TaskProvider<Task>>()
+
 androidComponents {
 
   beforeVariants { variantBuilder ->
@@ -342,7 +349,7 @@ androidComponents {
       return dir.walkTopDown().filter { it.isFile && it.extension == "apk" }.toList()
     }
 
-    tasks.register("check${cap}ApkSize") {
+    releaseApkSizeCheckTasks += tasks.register("check${cap}ApkSize") {
       description = "Fails if a release APK exceeds the maximum expected size"
       doLast {
         val apks = listApks()
@@ -362,7 +369,7 @@ androidComponents {
       }
     }
 
-    tasks.register("rename${cap}Builds") {
+    releaseBuildRenameTasks += tasks.register("rename${cap}Builds") {
       description = "Renames release APKs with version code, version name, and timestamp"
       doLast {
         val apks = listApks()
@@ -448,6 +455,16 @@ tasks.register("checkCorrectBranch") {
       throw GradleException("Please use 'master' branch to generate a release build")
     }
   }
+}
+
+tasks.register("checkReleaseBuildsSize") {
+  description = "Fails if any release APK exceeds the maximum expected size"
+  dependsOn(releaseApkSizeCheckTasks)
+}
+
+tasks.register("renameReleaseBuilds") {
+  description = "Renames all release APKs with version code, version name, and timestamp"
+  dependsOn(releaseBuildRenameTasks)
 }
 
 tasks.register<Copy>("copyReleaseApks") {
