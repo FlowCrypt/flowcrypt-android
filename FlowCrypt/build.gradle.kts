@@ -252,6 +252,10 @@ android {
     }
 
     unitTests.all {
+      //Robolectric keeps a sandbox per SDK in one test JVM, and tests with
+      //@Config(minSdk = ...) run on every SDK from minSdk up. The Gradle default (512m)
+      //is not enough since Robolectric 4.18.
+      it.maxHeapSize = "2g"
       it.jvmArgs(
         "--add-opens=java.base/java.lang=ALL-UNNAMED",
         "--add-opens=java.base/java.util=ALL-UNNAMED",
