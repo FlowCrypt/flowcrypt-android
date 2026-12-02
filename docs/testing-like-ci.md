@@ -142,6 +142,7 @@ Look at logcat (`adb logcat -d`) and at the view hierarchy dumps in
 | A toast instead of the expected dialog after clicking Send | The compose screen is still looking up a recipient's key (`please_wait_while_information_about_recipients_will_be_updated`). |
 | A click opens another screen | The layout moved between computing the click coordinates and the click (a button appeared or the keyboard opened). |
 | `Failed to take screenshot`, `Timed out waiting for 5000 ms` | Espresso takes a screenshot on every failed check. In a polling loop each failed check then costs ~5 s. |
+| A screen doesn't show the result of a background worker even after a long wait, and the worker logged `Worker result SUCCESS` | WorkManager doesn't deliver every `setProgress()` update: a fast worker's last updates are replaced by the finished `WorkInfo`, which has no progress. Code that reacts only to progress values misses them. React to the finished state too (see `ThreadDetailsFragment.subscribeToDraftsUpdates()`). |
 | A request returns nothing (`null`, "nothing was thrown") only on CI, and the test takes much longer there | The mock web server does heavy work (e.g. generates a PGP key) while handling the request and exceeds the client's read timeout. Some clients (e.g. `WkdClient`) return `null` on a timeout. |
 
 CI keeps `logcat.txt.gz` in the job artifacts (Semaphore → job → Artifacts). It shows the
