@@ -234,8 +234,10 @@ android {
 
   lint {
     warningsAsErrors = true
-    //we have to disable lint for 'GradleDependency' checks as we use dependabot for dependencies
-    disable += "GradleDependency"
+    //we have to disable lint for 'GradleDependency' and 'AndroidGradlePluginVersion' checks as we
+    //use dependabot for dependencies, Gradle and AGP. Otherwise, with warningsAsErrors, lint fails
+    //on every branch as soon as a new Gradle or AGP version is released
+    disable += listOf("GradleDependency", "AndroidGradlePluginVersion")
   }
 
   testOptions {
