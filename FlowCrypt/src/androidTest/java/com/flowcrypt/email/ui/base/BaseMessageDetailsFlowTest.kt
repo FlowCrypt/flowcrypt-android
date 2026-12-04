@@ -110,9 +110,12 @@ abstract class BaseMessageDetailsFlowTest : BaseTest() {
   }
 
   protected fun matchReplyButtons(msgEntity: MessageEntity) {
-    Thread.sleep(1000)//temporary added to complete test. Idling issue
-    onView(withId(R.id.imageButtonReplyAll))
-      .check(matches(isDisplayed()))
+    //the reply buttons are shown only after the message is parsed
+    waitUntilViewMatches(
+      R.id.imageButtonReplyAll,
+      isDisplayed(),
+      timeoutMs = TimeUnit.SECONDS.toMillis(30)
+    )
     onView(withId(R.id.replyButton))
       .perform(scrollTo())
       .check(matches(isDisplayed()))
@@ -161,10 +164,9 @@ abstract class BaseMessageDetailsFlowTest : BaseTest() {
     actionBeforeProceed.invoke()
 
     matchHeader(incomingMsgInfo)
-    Thread.sleep(1000)//temporary added to complete test. Idling issue
     //checkWebViewText(incomingMsgInfo.text) temporary disabled
-    onView(withId(R.id.layoutAtt))
-      .check(matches(isDisplayed()))
+    //attachments are shown only after the message is parsed
+    waitUntilViewMatches(R.id.layoutAtt, isDisplayed(), timeoutMs = TimeUnit.SECONDS.toMillis(30))
     matchAtt(att)
     matchReplyButtons(msgEntity)
   }
