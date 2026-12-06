@@ -513,7 +513,7 @@ dependencies {
   testImplementation("com.shazam:shazamcrest:0.11")
   testImplementation("org.robolectric:robolectric:4.18.1")
   //we need it to test Parcelable implementation
-  testImplementation("org.jetbrains.kotlin:kotlin-reflect:2.4.21")
+  testImplementation("org.jetbrains.kotlin:kotlin-reflect:2.5.0")
   testImplementation("junit:junit:4.13.2")
   testImplementation("androidx.room:room-testing:2.8.5")
   testImplementation("androidx.work:work-testing:2.12.0")
