@@ -1973,14 +1973,16 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
           }
 
           Result.Status.SUCCESS -> {
-            val autoCompleteResults = it.data
-            val results = (autoCompleteResults?.results ?: emptyList())
-            val emails = when (autoCompleteResults?.recipientType) {
+            val autoCompleteResults = requireNotNull(it.data) {
+              "Successful auto-complete result must contain data"
+            }
+            val results = autoCompleteResults.results
+            val emails = when (autoCompleteResults.recipientType) {
               Message.RecipientType.TO -> composeMsgViewModel.recipientsTo.keys
               Message.RecipientType.CC -> composeMsgViewModel.recipientsCc.keys
               Message.RecipientType.BCC -> composeMsgViewModel.recipientsBcc.keys
               else -> throw InvalidObjectException(
-                "unknown RecipientType: ${autoCompleteResults?.recipientType}"
+                "unknown RecipientType: ${autoCompleteResults.recipientType}"
               )
             }
             val pattern = autoCompleteResults.pattern.lowercase()
