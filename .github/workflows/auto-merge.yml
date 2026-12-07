@@ -12,8 +12,12 @@ name: Auto merge
 #   this workflow file.
 # - FLOWCRYPT_ROBOT_ACCESS_TOKEN is used because an approval made with
 #   GITHUB_TOKEN doesn't count as a required review.
-# - The approval and auto-merge are bound to the head commit from the event,
-#   so a later push to the branch is not approved or merged by this run.
+# - The approval is bound to the head commit from the event, and auto-merge
+#   is enabled only if the PR head still matches it. These checks run once:
+#   auto-merge stays enabled after a later push by a user with write access.
+#   What keeps such a commit from being merged with the old approval is the
+#   master branch protection, which dismisses stale approvals on new commits
+#   and requires a fresh review.
 
 on:
   pull_request_target:
