@@ -18,9 +18,11 @@ import androidx.test.espresso.contrib.RecyclerViewActions
 import androidx.test.espresso.intent.Intents.intended
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasComponent
 import androidx.test.espresso.matcher.RootMatchers.isPlatformPopup
+import androidx.test.espresso.matcher.ViewMatchers
 import androidx.test.espresso.matcher.ViewMatchers.assertThat
 import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.espresso.web.assertion.TagSoupDocumentParser
@@ -110,9 +112,12 @@ abstract class BaseMessageDetailsFlowTest : BaseTest() {
   }
 
   protected fun matchReplyButtons(msgEntity: MessageEntity) {
-    Thread.sleep(1000)//temporary added to complete test. Idling issue
-    onView(withId(R.id.imageButtonReplyAll))
-      .check(matches(isDisplayed()))
+    //the reply buttons are shown only after the message is rendered
+    waitUntilViewMatches(
+      R.id.layoutReplyButtons,
+      withEffectiveVisibility(ViewMatchers.Visibility.VISIBLE),
+      timeoutMs = TimeUnit.SECONDS.toMillis(30)
+    )
     onView(withId(R.id.replyButton))
       .perform(scrollTo())
       .check(matches(isDisplayed()))
@@ -161,10 +166,9 @@ abstract class BaseMessageDetailsFlowTest : BaseTest() {
     actionBeforeProceed.invoke()
 
     matchHeader(incomingMsgInfo)
-    Thread.sleep(1000)//temporary added to complete test. Idling issue
     //checkWebViewText(incomingMsgInfo.text) temporary disabled
-    onView(withId(R.id.layoutAtt))
-      .check(matches(isDisplayed()))
+    //attachments are shown only after the message is parsed
+    waitUntilViewMatches(R.id.layoutAtt, isDisplayed(), timeoutMs = TimeUnit.SECONDS.toMillis(30))
     matchAtt(att)
     matchReplyButtons(msgEntity)
   }
