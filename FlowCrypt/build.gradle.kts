@@ -517,7 +517,7 @@ dependencies {
   testImplementation("junit:junit:4.13.2")
   testImplementation("androidx.room:room-testing:2.8.5")
   testImplementation("androidx.work:work-testing:2.12.0")
-  testImplementation("io.github.classgraph:classgraph:5.0.2")
+  testImplementation("io.github.classgraph:classgraph:5.0.3")
 
   implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
 
