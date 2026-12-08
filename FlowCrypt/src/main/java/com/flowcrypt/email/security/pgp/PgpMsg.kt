@@ -105,6 +105,7 @@ object PgpMsg {
 
   private val CID_CORRECTION_REGEX_1 = Regex(">$")
   private val CID_CORRECTION_REGEX_2 = Regex("^<")
+  private val MISSING_VERIFICATION_KEY_REGEX = Regex("Missing verification key.?")
   private val IMG_SRC_WITH_CID_REGEX = Regex("src=\"cid:([^\"]+)\"")
   private val BLOCK_START_REGEX = Regex(
     "<(p|h1|h2|h3|h4|h5|h6|ol|ul|pre|address|blockquote|dl|div|fieldset|form|hr|table)[^>]*>"
@@ -177,7 +178,6 @@ object PgpMsg {
     "span" to arrayOf("color"),
     "div" to arrayOf("color"),
     "p" to arrayOf("color"),
-    "em" to arrayOf("style"), // Typescript: tests rely on this, could potentially remove
     "td" to arrayOf("width", "height"),
     "hr" to arrayOf("color", "height"),
   )
@@ -1005,13 +1005,14 @@ object PgpMsg {
         val invalidSignatureFailures = messageMetadata.rejectedInlineSignatures +
             messageMetadata.rejectedDetachedSignatures
 
-        hasInvalidSignatures = invalidSignatureFailures.any {
-          it.validationException.underlyingException != null
+        // Any rejection except a missing key (tampered content, expired/revoked key, policy)
+        // is a bad signature. Missing keys are reported as unverified signatures.
+        val missingKeyFailures = invalidSignatureFailures.filter {
+          it.validationException.message?.matches(MISSING_VERIFICATION_KEY_REGEX) == true
         }
+        hasInvalidSignatures = invalidSignatureFailures.size != missingKeyFailures.size
 
-        keyIdsOfSigningKeys.addAll(invalidSignatureFailures.filter {
-          it.validationException.message?.matches("Missing verification key.?".toRegex()) == true
-        }.map { it.signature.keyID })
+        keyIdsOfSigningKeys.addAll(missingKeyFailures.map { it.signature.keyID })
       }
     }
 

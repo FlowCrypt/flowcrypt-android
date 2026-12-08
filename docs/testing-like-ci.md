@@ -142,7 +142,9 @@ Look at logcat (`adb logcat -d`) and at the view hierarchy dumps in
 | A toast instead of the expected dialog after clicking Send | The compose screen is still looking up a recipient's key (`please_wait_while_information_about_recipients_will_be_updated`). |
 | A click opens another screen | The layout moved between computing the click coordinates and the click (a button appeared or the keyboard opened). |
 | `Failed to take screenshot`, `Timed out waiting for 5000 ms` | Espresso takes a screenshot on every failed check. In a polling loop each failed check then costs ~5 s. |
+| A screen doesn't show the result of a background worker even after a long wait, and the worker logged `Worker result SUCCESS` | WorkManager doesn't deliver every `setProgress()` update: a fast worker's last updates are replaced by the finished `WorkInfo`, which has no progress. Code that reacts only to progress values misses them. React to the finished state too (see `ThreadDetailsFragment.subscribeToDraftsUpdates()`). |
 | A request returns nothing (`null`, "nothing was thrown") only on CI, and the test takes much longer there | The mock web server does heavy work (e.g. generates a PGP key) while handling the request and exceeds the client's read timeout. Some clients (e.g. `WkdClient`) return `null` on a timeout. |
+| A web check fails with `Could not parse: null` or `TimeoutException: Waited 10000000000 nanoseconds`, every retry fails the same way, and the screenshot shows the rendered message | The app keeps JavaScript disabled in WebViews. `forceJavascriptEnabled()` only calls `setJavaScriptEnabled(true)`, and the setting reaches the renderer asynchronously, so the check ran with JavaScript still disabled. A retry starts a new WebView with the same race. |
 
 CI keeps `logcat.txt.gz` in the job artifacts (Semaphore → job → Artifacts). It shows the
 real exception, while the job log often shows only the teardown error.
@@ -164,5 +166,11 @@ real exception, while the job log often shows only the teardown error.
   requests, not inside `Dispatcher.dispatch()`, see `WkdClientTest`.
 - `closeSoftKeyboard()` can time out on a screen where the keyboard is just appearing. Repeat the
   action and check the result instead.
+- WebView checks: use `BaseTest.checkWebViewWithJavascript()` instead of
+  `onWebView().forceJavascriptEnabled()` followed by a check. It retries the check until the
+  enabled JavaScript reaches the renderer.
+- Tests that depend on the mail server must leave the mailboxes as they found them (other tests of
+  the job use the same accounts). Mail is delivered asynchronously, so wait for an email the app
+  sent before deleting it, see `SubmitPublicKeyAfterCreationNonGoogleAccountFlowTest`.
 - When polling with Espresso, use your own failure handler
   (`withFailureHandler { error, _ -> throw error }`) to avoid a screenshot per failed check.

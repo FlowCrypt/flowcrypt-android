@@ -38,7 +38,6 @@ import com.google.api.services.gmail.model.Message
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
-import org.hamcrest.Matchers
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -130,19 +129,7 @@ class DraftsGmailAPITestCorrectCreatingAndUpdatingFlowTest : BaseDraftsGmailAPIF
     onView(allOf(withId(R.id.recyclerViewMsgs), isDisplayed())).perform(
       actionOnItemAtPosition<ViewHolder>(0, click())
     )
-    waitForObjectWithText(MESSAGE_SUBJECT_FIRST, TimeUnit.SECONDS.toMillis(10))
-
-    onView(Matchers.allOf(withId(R.id.recyclerViewMessages), isDisplayed()))
-      .perform(
-        RecyclerViewActions.scrollTo<ViewHolder>(
-          hasDescendant(
-            allOf(
-              withId(R.id.textViewSubject),
-              withText(MESSAGE_SUBJECT_FIRST)
-            )
-          )
-        )
-      )
+    scrollToMessageWithSubject(MESSAGE_SUBJECT_FIRST)
 
     //click to edit a draft
     onView(allOf(withId(R.id.recyclerViewMessages), isDisplayed()))
@@ -167,19 +154,9 @@ class DraftsGmailAPITestCorrectCreatingAndUpdatingFlowTest : BaseDraftsGmailAPIF
       )
 
     //back to the message details screen and check if content was updated
+    //the thread is reloaded after the edited draft is uploaded
     pressBack()
-    waitForObjectWithText(MESSAGE_SUBJECT_FIRST_EDITED, TimeUnit.SECONDS.toMillis(10))
-    onView(Matchers.allOf(withId(R.id.recyclerViewMessages), isDisplayed()))
-      .perform(
-        RecyclerViewActions.scrollTo<ViewHolder>(
-          hasDescendant(
-            allOf(
-              withId(R.id.textViewSubject),
-              withText(MESSAGE_SUBJECT_FIRST_EDITED)
-            )
-          )
-        )
-      )
+    scrollToMessageWithSubject(MESSAGE_SUBJECT_FIRST_EDITED)
 
     //back to the messages list screen and check if content was updated
     pressBack()
@@ -190,6 +167,24 @@ class DraftsGmailAPITestCorrectCreatingAndUpdatingFlowTest : BaseDraftsGmailAPIF
     assertEquals(MESSAGE_SUBJECT_FIRST_EDITED, mimeMessageFirstEdited.subject)
     onView(withText(MESSAGE_SUBJECT_FIRST_EDITED))
       .check(matches(isDisplayed()))
+  }
+
+  /**
+   * Wait until the thread shows a message with [subject] and scroll to it. Messages are loaded
+   * asynchronously, and the scroll action fails immediately if the item isn't there yet.
+   */
+  private fun scrollToMessageWithSubject(subject: String) {
+    val scrollToMessage = RecyclerViewActions.scrollTo<ViewHolder>(
+      hasDescendant(allOf(withId(R.id.textViewSubject), withText(subject)))
+    )
+    val messages = { onView(allOf(withId(R.id.recyclerViewMessages), isDisplayed())) }
+    waitUntil(TimeUnit.SECONDS.toMillis(30)) {
+      runCatching {
+        //the default failure handler takes a screenshot on every failed check
+        messages().withFailureHandler { error, _ -> throw error }.perform(scrollToMessage)
+      }.isSuccess
+    }
+    messages().perform(scrollToMessage)
   }
 
   companion object {

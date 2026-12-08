@@ -27,6 +27,7 @@ import androidx.navigation.NavDirections
 import androidx.navigation.fragment.navArgs
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.flowcrypt.email.Constants
 import com.flowcrypt.email.R
@@ -100,6 +101,7 @@ import com.flowcrypt.email.util.exception.ThreadNotFoundException
 import com.google.api.client.googleapis.json.GoogleJsonResponseException
 import org.apache.commons.io.FilenameUtils
 import java.net.HttpURLConnection
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -123,6 +125,14 @@ class ThreadDetailsFragment : BaseFragment<FragmentThreadDetailsBinding>(), Prog
 
   private val args by navArgs<ThreadDetailsFragmentArgs>()
   private var isActive: Boolean = false
+
+  /**
+   * IDs of [UploadDraftsWorker] runs seen in the RUNNING state. WorkManager doesn't deliver every
+   * progress update: when uploading is fast, the "upload completed" updates can be replaced by the
+   * next WorkInfo before we see them, and a finished WorkInfo has no progress. So we reload the
+   * thread when a run we saw running finishes.
+   */
+  private val runningUploadDraftsWorkIds = mutableSetOf<UUID>()
   private val recipientsViewModel: RecipientsViewModel by viewModels()
   private val threadDetailsViewModel: ThreadDetailsViewModel by viewModels {
     object : CustomAndroidViewModelFactory(requireActivity().application) {
@@ -891,6 +901,13 @@ class ThreadDetailsFragment : BaseFragment<FragmentThreadDetailsBinding>(), Prog
         .getWorkInfosForUniqueWorkFlow(UploadDraftsWorker.GROUP_UNIQUE_TAG)
         .collect { workInfoList ->
           val workInfo = workInfoList.firstOrNull() ?: return@collect
+          if (workInfo.state == WorkInfo.State.RUNNING) {
+            runningUploadDraftsWorkIds.add(workInfo.id)
+          } else if (workInfo.state.isFinished && runningUploadDraftsWorkIds.remove(workInfo.id)) {
+            threadDetailsViewModel.loadMessages(silentUpdate = true)
+            return@collect
+          }
+
           val messageUID = workInfo.progress.getLong(UploadDraftsWorker.EXTRA_KEY_MESSAGE_UID, -1)
           val threadId = workInfo.progress.getLong(UploadDraftsWorker.EXTRA_KEY_THREAD_ID, -1)
           val state = workInfo.progress.getInt(UploadDraftsWorker.EXTRA_KEY_STATE, -1)
@@ -924,19 +941,6 @@ class ThreadDetailsFragment : BaseFragment<FragmentThreadDetailsBinding>(), Prog
                 silentUpdate = true,
                 delayInMilliseconds = TimeUnit.SECONDS.toMillis(1)
               )
-            }
-
-            state == UploadDraftsWorker.STATE_COMMON_UPLOAD_COMPLETED -> {
-              if (currentThreadId != null) {
-                val threadIdList =
-                  workInfo.progress.getLongArray(UploadDraftsWorker.EXTRA_KEY_THREAD_ID_LIST)
-                    ?: return@collect
-
-
-                if (currentThreadId in threadIdList) {
-                  threadDetailsViewModel.loadMessages(silentUpdate = true)
-                }
-              }
             }
           }
         }
