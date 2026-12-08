@@ -104,6 +104,7 @@ object PgpMsg {
 
   private val CID_CORRECTION_REGEX_1 = Regex(">$")
   private val CID_CORRECTION_REGEX_2 = Regex("^<")
+  private val MISSING_VERIFICATION_KEY_REGEX = Regex("Missing verification key.?")
   private val IMG_SRC_WITH_CID_REGEX = Regex("src=\"cid:([^\"]+)\"")
   private val BLOCK_START_REGEX = Regex(
     "<(p|h1|h2|h3|h4|h5|h6|ol|ul|pre|address|blockquote|dl|div|fieldset|form|hr|table)[^>]*>"
@@ -995,10 +996,10 @@ object PgpMsg {
         val invalidSignatureFailures = messageMetadata.rejectedInlineSignatures +
             messageMetadata.rejectedDetachedSignatures
 
-        // Verification failures have no underlyingException; only parse errors set it.
-        // Missing keys are reported as unverified signatures instead.
+        // Any rejection except a missing key (tampered content, expired/revoked key, policy)
+        // is a bad signature. Missing keys are reported as unverified signatures.
         val missingKeyFailures = invalidSignatureFailures.filter {
-          it.validationException.message?.matches("Missing verification key.?".toRegex()) == true
+          it.validationException.message?.matches(MISSING_VERIFICATION_KEY_REGEX) == true
         }
         hasInvalidSignatures = invalidSignatureFailures.size != missingKeyFailures.size
 
