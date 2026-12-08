@@ -7,6 +7,7 @@ package com.flowcrypt.email.security.pgp
 
 import com.flowcrypt.email.api.retrofit.response.model.GenericMsgBlock
 import com.flowcrypt.email.api.retrofit.response.model.MsgBlock
+import com.flowcrypt.email.api.retrofit.response.model.VerificationResult
 import com.flowcrypt.email.core.msg.MimeUtils
 import com.flowcrypt.email.extensions.kotlin.toEscapedHtml
 import com.flowcrypt.email.extensions.kotlin.toInputStream
@@ -17,6 +18,7 @@ import jakarta.mail.internet.MimeMessage
 import kotlinx.coroutines.runBlocking
 import org.bouncycastle.openpgp.PGPPublicKeyRingCollection
 import org.bouncycastle.openpgp.PGPSecretKeyRingCollection
+import org.bouncycastle.openpgp.api.OpenPGPKey
 import org.hamcrest.CoreMatchers.instanceOf
 import org.hamcrest.MatcherAssert.assertThat
 import org.jsoup.Jsoup
@@ -26,10 +28,21 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.pgpainless.PGPainless
+import org.pgpainless.algorithm.DocumentSignatureType
+import org.pgpainless.algorithm.OpenPGPKeyVersion
+import org.pgpainless.encryption_signing.ProducerOptions
+import org.pgpainless.encryption_signing.SigningOptions
 import org.pgpainless.key.protection.PasswordBasedSecretKeyRingProtector
 import org.pgpainless.key.protection.SecretKeyRingProtector
+import org.pgpainless.key.util.RevocationAttributes
+import org.pgpainless.signature.subpackets.BaseSignatureSubpackets
+import org.pgpainless.signature.subpackets.RevocationSignatureSubpackets
 import org.pgpainless.util.Passphrase
+import java.io.ByteArrayOutputStream
+import java.util.Date
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 
 /**
  * @author Denys Bondarenko
@@ -66,6 +79,151 @@ class ProcessMimeMessageTest {
     assertEquals(MsgBlock.Type.PLAIN_HTML, displayedBlock.type)
     assertTrue(requireNotNull(displayedBlock.content).contains("It's a cleartext signed message"))
     assertFalse(requireNotNull(displayedBlock.content).contains("ATTACKER-ACCOUNT"))
+  }
+
+  @Test
+  fun testTamperedCleartextSignatureIsReportedAsBadSignature() {
+    val tamperedSource = TestUtil.readResourceAsString(
+      "mime/signed-plaintext-unsigned-html-alternative.eml"
+    ).replace("It's a cleartext signed message", "It's a TAMPERED cleartext signed message")
+
+    val verificationResult = PgpMsg.processMimeMessage(
+      MimeMessage(Session.getInstance(Properties()), tamperedSource.toInputStream()),
+      verificationPublicKeys = DENBOND_VERIFICATION_PUBLIC_KEYS,
+      secretKeys = PGPSecretKeyRingCollection(emptyList()),
+      protector = SecretKeyRingProtector.unprotectedKeys()
+    ).verificationResult
+
+    assertTrue(verificationResult.hasSignedParts)
+    assertTrue(verificationResult.hasBadSignatures)
+    assertFalse(verificationResult.hasUnverifiedSignatures)
+  }
+
+  @Test
+  fun testTamperedCleartextSignatureWithoutKeyStaysUnverified() {
+    val tamperedSource = TestUtil.readResourceAsString(
+      "mime/signed-plaintext-unsigned-html-alternative.eml"
+    ).replace("It's a cleartext signed message", "It's a TAMPERED cleartext signed message")
+
+    val verificationResult = PgpMsg.processMimeMessage(
+      MimeMessage(Session.getInstance(Properties()), tamperedSource.toInputStream()),
+      verificationPublicKeys = PGPPublicKeyRingCollection(emptyList()),
+      secretKeys = PGPSecretKeyRingCollection(emptyList()),
+      protector = SecretKeyRingProtector.unprotectedKeys()
+    ).verificationResult
+
+    assertTrue(verificationResult.hasSignedParts)
+    assertFalse(verificationResult.hasBadSignatures)
+    assertTrue(verificationResult.hasUnverifiedSignatures)
+  }
+
+  @Test
+  fun testValidDetachedSignatureIsNotReportedAsBad() {
+    val verificationResult = processDetachedSignedMessage(
+      TestUtil.readResourceAsString("mime/signature_verification_detached_only_signed.eml")
+    )
+
+    assertTrue(verificationResult.hasSignedParts)
+    assertFalse(verificationResult.hasBadSignatures)
+    assertFalse(verificationResult.hasUnverifiedSignatures)
+  }
+
+  @Test
+  fun testTamperedDetachedSignatureIsReportedAsBadSignature() {
+    val tamperedSource = TestUtil.readResourceAsString(
+      "mime/signature_verification_detached_only_signed.eml"
+    ).replace("NOT encrypted + signed(detached)", "NOT encrypted + signed(TAMPERED)")
+
+    val verificationResult = processDetachedSignedMessage(tamperedSource)
+
+    assertTrue(verificationResult.hasSignedParts)
+    assertTrue(verificationResult.hasBadSignatures)
+    assertFalse(verificationResult.hasUnverifiedSignatures)
+  }
+
+  @Test
+  fun testSignatureFromUnchangedGeneratedKeyIsValid() {
+    val signingKey = generateSigningKey()
+
+    val verificationResult = processClearSignedMessage(
+      clearSignedText = clearSign(signingKey),
+      signerKey = signingKey
+    )
+
+    assertSignatureIsValid(verificationResult)
+  }
+
+  @Test
+  fun testSignatureFromKeyRevokedAsCompromisedAfterSigningIsReportedAsBadSignature() {
+    val signingKey = generateSigningKey()
+    val clearSignedText = clearSign(signingKey)
+
+    val verificationResult = processClearSignedMessage(
+      clearSignedText = clearSignedText,
+      signerKey = revokeKey(signingKey, RevocationAttributes.Reason.KEY_COMPROMISED, Date())
+    )
+
+    assertSignatureIsBad(verificationResult)
+  }
+
+  @Test
+  fun testSignatureFromKeyRevokedWithoutReasonAfterSigningIsReportedAsBadSignature() {
+    val signingKey = generateSigningKey()
+    val clearSignedText = clearSign(signingKey)
+
+    val verificationResult = processClearSignedMessage(
+      clearSignedText = clearSignedText,
+      signerKey = revokeKey(signingKey, RevocationAttributes.Reason.NO_REASON, Date())
+    )
+
+    assertSignatureIsBad(verificationResult)
+  }
+
+  @Test
+  fun testSignatureMadeAfterKeyExpiredIsReportedAsBadSignature() {
+    val signingKey = generateSigningKey()
+    val clearSignedText = clearSign(signingKey)
+    val expiredSigningKey = PGPainless.getInstance()
+      .modify(signingKey, daysAgo(KEY_EXPIRATION_SET_DAYS_AGO))
+      .setExpirationDate(daysAgo(KEY_EXPIRED_DAYS_AGO), SecretKeyRingProtector.unprotectedKeys())
+      .done()
+
+    val verificationResult = processClearSignedMessage(
+      clearSignedText = clearSignedText,
+      signerKey = expiredSigningKey
+    )
+
+    assertSignatureIsBad(verificationResult)
+  }
+
+  @Test
+  fun testSignatureFromKeySoftRevokedAfterSigningIsValid() {
+    val signingKey = generateSigningKey()
+    val clearSignedText = clearSign(signingKey)
+
+    val verificationResult = processClearSignedMessage(
+      clearSignedText = clearSignedText,
+      signerKey = revokeKey(signingKey, RevocationAttributes.Reason.KEY_RETIRED, Date())
+    )
+
+    assertSignatureIsValid(verificationResult)
+  }
+
+  @Test
+  fun testSignatureMadeAfterKeySoftRevocationIsReportedAsBadSignature() {
+    val signingKey = generateSigningKey()
+    val clearSignedText = clearSign(signingKey)
+
+    val verificationResult = processClearSignedMessage(
+      clearSignedText = clearSignedText,
+      signerKey = revokeKey(
+        signingKey,
+        RevocationAttributes.Reason.KEY_SUPERSEDED,
+        daysAgo(KEY_SOFT_REVOKED_DAYS_AGO)
+      )
+    )
+
+    assertSignatureIsBad(verificationResult)
   }
 
   @Test
@@ -707,6 +865,97 @@ class ProcessMimeMessageTest {
     checkRenderedBlock(block, listOf(RenderedBlock.normal(true, "PLAIN", htmlContent)))
   }
 
+  /**
+   * Keys and signatures are generated for each test, so every timeline is defined relative to the
+   * current time: the key is created [KEY_CREATED_DAYS_AGO] and signs [SIGNED_DAYS_AGO], which lets
+   * expiration and revocation be placed strictly before or after the signature.
+   */
+  private fun generateSigningKey(): OpenPGPKey = PGPainless.getInstance()
+    .generateKey(OpenPGPKeyVersion.v4, daysAgo(KEY_CREATED_DAYS_AGO))
+    .simpleEcKeyRing(SIGNER_USER_ID)
+
+  private fun clearSign(signingKey: OpenPGPKey): String {
+    val api = PGPainless.getInstance()
+    val signingOptions = SigningOptions.get(api).addDetachedSignature(
+      SecretKeyRingProtector.unprotectedKeys(),
+      signingKey.primarySecretKey,
+      SIGNER_USER_ID,
+      DocumentSignatureType.CANONICAL_TEXT_DOCUMENT,
+      object : BaseSignatureSubpackets.Callback {
+        override fun modifyHashedSubpackets(hashedSubpackets: BaseSignatureSubpackets) {
+          hashedSubpackets.setSignatureCreationTime(daysAgo(SIGNED_DAYS_AGO))
+        }
+      }
+    )
+    val outputStream = ByteArrayOutputStream()
+    api.generateMessage()
+      .onOutputStream(outputStream)
+      .withOptions(ProducerOptions.sign(signingOptions).setCleartextSigned())
+      .use { it.write(SIGNED_TEXT.toByteArray()) }
+    return outputStream.toString(Charsets.UTF_8.name())
+  }
+
+  private fun revokeKey(
+    key: OpenPGPKey,
+    reason: RevocationAttributes.Reason,
+    revokedAt: Date
+  ): OpenPGPKey = PGPainless.getInstance()
+    .modify(key)
+    .revoke(
+      SecretKeyRingProtector.unprotectedKeys(),
+      // The editor's reference time doesn't apply to revocations, so set the creation time here.
+      RevocationSignatureSubpackets.applyHashed {
+        setRevocationReason(
+          RevocationAttributes.createKeyRevocation().withReason(reason).withoutDescription()
+        )
+        setSignatureCreationTime(revokedAt)
+      }
+    )
+    .done()
+
+  private fun processClearSignedMessage(clearSignedText: String, signerKey: OpenPGPKey) =
+    PgpMsg.processMimeMessage(
+      MimeMessage(
+        Session.getInstance(Properties()),
+        listOf(
+          "From: $SIGNER_USER_ID",
+          "To: default@flowcrypt.test",
+          "Subject: Clear-signed message",
+          "MIME-Version: 1.0",
+          "Content-Type: text/plain; charset=UTF-8",
+          "Content-Transfer-Encoding: 7bit",
+          "",
+          clearSignedText
+        ).joinToString("\n").toInputStream()
+      ),
+      verificationPublicKeys = PGPPublicKeyRingCollection(
+        listOf(signerKey.toCertificate().pgpPublicKeyRing)
+      ),
+      secretKeys = PGPSecretKeyRingCollection(emptyList()),
+      protector = SecretKeyRingProtector.unprotectedKeys()
+    ).verificationResult
+
+  private fun assertSignatureIsValid(verificationResult: VerificationResult) {
+    assertTrue(verificationResult.hasSignedParts)
+    assertFalse(verificationResult.hasBadSignatures)
+    assertFalse(verificationResult.hasUnverifiedSignatures)
+  }
+
+  private fun assertSignatureIsBad(verificationResult: VerificationResult) {
+    assertTrue(verificationResult.hasSignedParts)
+    assertTrue(verificationResult.hasBadSignatures)
+    assertFalse(verificationResult.hasUnverifiedSignatures)
+  }
+
+  private fun daysAgo(days: Long) = Date(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days))
+
+  private fun processDetachedSignedMessage(source: String) = PgpMsg.processMimeMessage(
+    MimeMessage(Session.getInstance(Properties()), source.toInputStream()),
+    verificationPublicKeys = DENBOND_VERIFICATION_PUBLIC_KEYS,
+    secretKeys = PGPSecretKeyRingCollection(emptyList()),
+    protector = SecretKeyRingProtector.unprotectedKeys()
+  ).verificationResult
+
   private fun checkRenderedBlock(block: MsgBlock, expectedRenderedBlocks: List<RenderedBlock>) {
     val parts = requireNotNull(block.content?.split("</?body>".toRegex(), 3))
     val head = parts[0]
@@ -776,6 +1025,13 @@ class ProcessMimeMessageTest {
   companion object {
     private const val NEXT_MSG_BLOCK_DELIMITER = "<!-- next MsgBlock -->\n"
     private const val TEXT_SPECIAL_CHARS = "> special <tag> & other\n> second line"
+    private const val SIGNER_USER_ID = "sender@flowcrypt.test"
+    private const val SIGNED_TEXT = "It's a clear-signed message"
+    private const val KEY_CREATED_DAYS_AGO = 10L
+    private const val KEY_EXPIRATION_SET_DAYS_AGO = 7L
+    private const val KEY_EXPIRED_DAYS_AGO = 5L
+    private const val KEY_SOFT_REVOKED_DAYS_AGO = 5L
+    private const val SIGNED_DAYS_AGO = 2L
 
     private val VERIFICATION_PUBLIC_KEYS = PgpKey.parseKeys(
       source = TestUtil.readResourceAsByteArray("pgp/keys/default@flowcrypt.test_fisrtKey_pub.asc")

@@ -25,6 +25,8 @@ global_job_config:
       value: /home/semaphore/Android/Sdk
   prologue:
     commands:
+      # remember the job start for deadlines inside the job
+      - export CI_JOB_STARTED_AT=$(date +%s)
       # use JAVA 21 by default
       - sem-version java 21
       # general settings
@@ -129,6 +131,11 @@ blocks:
         # reduces the risk of starving the processes that keep the job alive.
         - name: EMULATOR_CORES
           value: "1"
+        # Stop the tests 8 minutes before the 60-minute execution_time_limit
+        # of these jobs. A job stopped by the limit runs no epilogue, so it
+        # publishes no debug info. A job that fails in time still runs on_fail.
+        - name: INSTRUMENTATION_TESTS_JOB_DEADLINE_MINUTES
+          value: "52"
       prologue:
         commands:
           - ./script/ci-monitor-host-resources.sh start

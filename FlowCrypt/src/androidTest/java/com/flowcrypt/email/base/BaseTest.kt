@@ -25,6 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.IdlingRegistry
 import androidx.test.espresso.IdlingResource
+import androidx.test.espresso.Root
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.idling.CountingIdlingResource
@@ -38,6 +39,8 @@ import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
+import androidx.test.espresso.web.sugar.Web
+import androidx.test.espresso.web.sugar.Web.onWebView
 import androidx.test.internal.runner.junit4.statement.UiThreadStatement.runOnUiThread
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -62,6 +65,7 @@ import com.google.android.material.snackbar.Snackbar
 import jakarta.mail.Session
 import jakarta.mail.internet.MimeMessage
 import kotlinx.coroutines.runBlocking
+import org.hamcrest.Matcher
 import org.hamcrest.MatcherAssert.assertThat
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.hasToString
@@ -391,6 +395,23 @@ abstract class BaseTest : BaseActivityTestImplementation {
     }
   }
 
+  /**
+   * Enable JavaScript in the WebView that matches [webViewMatcher] and run [check] on it.
+   * The app keeps JavaScript disabled, and the new setting reaches the WebView renderer
+   * asynchronously, so on a slow emulator the first checks can fail with
+   * "Could not parse: null" or time out. Retry [check] until it passes or [timeoutMs]
+   * expires, then run it once more to fail with the real error.
+   */
+  protected fun checkWebViewWithJavascript(
+    webViewMatcher: Matcher<View>,
+    timeoutMs: Long = TimeUnit.SECONDS.toMillis(30),
+    check: (Web.WebInteraction<Void>) -> Unit
+  ) {
+    onWebView(webViewMatcher).forceJavascriptEnabled()
+    waitUntil(timeoutMs) { runCatching { check(onWebView(webViewMatcher)) }.isSuccess }
+    check(onWebView(webViewMatcher))
+  }
+
   protected fun waitUntil(
     timeoutInMilliseconds: Long = TimeUnit.SECONDS.toMillis(10),
     predicate: () -> Boolean
@@ -407,6 +428,32 @@ abstract class BaseTest : BaseActivityTestImplementation {
       SystemClock.sleep(interval)
       elapsedTime = SystemClock.uptimeMillis() - startTime
     }
+  }
+
+  /**
+   * Wait until the view with [viewId] matches [matcher], e.g. a list that is shown after
+   * asynchronous loading. Fails with a regular Espresso error if it doesn't happen in [timeoutMs].
+   * Use [root] when the same id is used on the screen and in a dialog.
+   */
+  protected fun waitUntilViewMatches(
+    viewId: Int,
+    matcher: Matcher<View>,
+    root: Matcher<Root>? = null,
+    timeoutMs: Long = TimeUnit.SECONDS.toMillis(10)
+  ) {
+    val findView = {
+      val interaction = onView(withId(viewId))
+      if (root != null) interaction.inRoot(root) else interaction
+    }
+    waitUntil(timeoutMs) {
+      runCatching {
+        //the default failure handler takes a screenshot on every failed check
+        findView()
+          .withFailureHandler { error, _ -> throw error }
+          .check(matches(matcher))
+      }.isSuccess
+    }
+    findView().check(matches(matcher))
   }
 
   /**

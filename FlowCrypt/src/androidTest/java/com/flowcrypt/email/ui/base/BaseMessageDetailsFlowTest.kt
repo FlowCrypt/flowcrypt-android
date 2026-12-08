@@ -6,6 +6,7 @@
 package com.flowcrypt.email.ui.base
 
 import android.text.format.Formatter
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.IdlingRegistry
@@ -17,15 +18,16 @@ import androidx.test.espresso.contrib.RecyclerViewActions
 import androidx.test.espresso.intent.Intents.intended
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasComponent
 import androidx.test.espresso.matcher.RootMatchers.isPlatformPopup
+import androidx.test.espresso.matcher.ViewMatchers
 import androidx.test.espresso.matcher.ViewMatchers.assertThat
 import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.espresso.web.assertion.TagSoupDocumentParser
 import androidx.test.espresso.web.assertion.WebViewAssertions.webContent
 import androidx.test.espresso.web.matcher.DomMatchers.elementByXPath
-import androidx.test.espresso.web.sugar.Web.onWebView
 import com.flowcrypt.email.R
 import com.flowcrypt.email.api.email.EmailUtil
 import com.flowcrypt.email.api.email.model.AttachmentInfo
@@ -54,6 +56,7 @@ import org.hamcrest.Matchers.`is`
 import org.hamcrest.Matchers.not
 import org.hamcrest.Matchers.notNullValue
 import org.junit.After
+import java.util.concurrent.TimeUnit
 
 /**
  * @author Denys Bondarenko
@@ -109,9 +112,12 @@ abstract class BaseMessageDetailsFlowTest : BaseTest() {
   }
 
   protected fun matchReplyButtons(msgEntity: MessageEntity) {
-    Thread.sleep(1000)//temporary added to complete test. Idling issue
-    onView(withId(R.id.imageButtonReplyAll))
-      .check(matches(isDisplayed()))
+    //the reply buttons are shown only after the message is rendered
+    waitUntilViewMatches(
+      R.id.layoutReplyButtons,
+      withEffectiveVisibility(ViewMatchers.Visibility.VISIBLE),
+      timeoutMs = TimeUnit.SECONDS.toMillis(30)
+    )
     onView(withId(R.id.replyButton))
       .perform(scrollTo())
       .check(matches(isDisplayed()))
@@ -160,10 +166,9 @@ abstract class BaseMessageDetailsFlowTest : BaseTest() {
     actionBeforeProceed.invoke()
 
     matchHeader(incomingMsgInfo)
-    Thread.sleep(1000)//temporary added to complete test. Idling issue
     //checkWebViewText(incomingMsgInfo.text) temporary disabled
-    onView(withId(R.id.layoutAtt))
-      .check(matches(isDisplayed()))
+    //attachments are shown only after the message is parsed
+    waitUntilViewMatches(R.id.layoutAtt, isDisplayed(), timeoutMs = TimeUnit.SECONDS.toMillis(30))
     matchAtt(att)
     matchReplyButtons(msgEntity)
   }
@@ -210,10 +215,9 @@ abstract class BaseMessageDetailsFlowTest : BaseTest() {
       .joinToString(separator = "\n") { it.textContent }
       .trim()
 
-    onWebView(withId(R.id.emailWebView)).forceJavascriptEnabled()
-    onWebView(withId(R.id.emailWebView))
-      .check(webContent(elementByXPath("/html/body", withTextContentMatcher(`is`(content)))))
-    //.check(webContent(withBody(withTextContentMatcher(`is`(content)))))
+    checkWebViewWithJavascript(withId(R.id.emailWebView)) { webView ->
+      webView.check(webContent(elementByXPath("/html/body", withTextContentMatcher(`is`(content)))))
+    }
   }
 
   protected fun testMissingKey(incomingMsgInfo: IncomingMessageInfo?) {
@@ -297,9 +301,29 @@ abstract class BaseMessageDetailsFlowTest : BaseTest() {
     badgeCount: Int,
     vararg badgeTypes: PgpBadgeListAdapter.PgpBadge.Type
   ) {
+    /*
+     The badges are shown after the message is processed asynchronously. Wait for the expected
+     types, not for the count only: while the app looks up the sender's key, the list already has
+     the final count with VERIFYING_SIGNATURE that is replaced later.
+     */
+    val expectedTypes = badgeTypes.toSet()
+    waitUntil(TimeUnit.SECONDS.toMillis(10)) {
+      runCatching {
+        //the default failure handler takes a screenshot on every failed check
+        onView(withId(R.id.rVPgpBadges))
+          .withFailureHandler { error, _ -> throw error }
+          .check { view, noViewFoundException ->
+            if (noViewFoundException != null) throw noViewFoundException
+            val adapter = (view as RecyclerView).adapter as PgpBadgeListAdapter
+            val actualTypes = adapter.currentList.map { it.type }
+            if (actualTypes.size != badgeCount || !actualTypes.containsAll(expectedTypes)) {
+              throw AssertionError("Unexpected PGP badges: $actualTypes")
+            }
+          }
+      }.isSuccess
+    }
     onView(withId(R.id.rVPgpBadges))
       .check(matches(withRecyclerViewItemCount(badgeCount)))
-
 
     for (badgeType in badgeTypes) {
       onView(withId(R.id.rVPgpBadges))
