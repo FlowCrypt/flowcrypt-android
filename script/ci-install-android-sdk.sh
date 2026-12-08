@@ -37,16 +37,18 @@ fi
 # -----------------------------
 # Pin cmdline-tools archive here
 # -----------------------------
-SDK_ARCHIVE="${SDK_ARCHIVE:-commandlinetools-linux-15859902_latest.zip}"
+SDK_ARCHIVE="${SDK_ARCHIVE:-commandlinetools-linux-17093898_latest.zip}"
 
 # ------------------------------------------------------------
 # Check that SDK_ARCHIVE is the latest Android cmdline-tools
 # Logic:
-#  1) If check fails (network / parsing) -> skip silently
+#  1) If check fails (network / parsing) -> skip with a warning
 #  2) If check succeeds and version is outdated -> error + exit
+# The version comes from the SDK repository metadata, which sdkmanager also uses.
+# The Android Studio download page no longer shows version numbers in its links.
 # ------------------------------------------------------------
 check_cmdline_tools_latest_or_fail() {
-  local STUDIO_URL="https://developer.android.com/studio#command-tools"
+  local REPOSITORY_URL="https://dl.google.com/android/repository/repository2-3.xml"
 
   [[ -n "${SDK_ARCHIVE:-}" ]] || return 0
   [[ "$SDK_ARCHIVE" =~ ^commandlinetools-linux-([0-9]+)_latest\.zip$ ]] || return 0
@@ -59,29 +61,35 @@ check_cmdline_tools_latest_or_fail() {
   command -v sort >/dev/null 2>&1 || return 0
   command -v tail >/dev/null 2>&1 || return 0
 
-  # Disable xtrace only for the fetch/parse section (avoid dumping HTML)
+  # Disable xtrace only for the fetch/parse section (avoid dumping XML)
   local xtrace_was_on=0
   case "$-" in *x*) xtrace_was_on=1; set +x ;; esac
 
-  local HTML
-  if ! HTML="$(curl -fsSL --connect-timeout 3 --max-time 8 "$STUDIO_URL" 2>/dev/null)"; then
+  local XML
+  if ! XML="$(curl -fsSL --connect-timeout 3 --max-time 15 "$REPOSITORY_URL" 2>/dev/null)"; then
     [[ "$xtrace_was_on" -eq 1 ]] && set -x
+    echo "WARNING: Can't download $REPOSITORY_URL, skipping the cmdline-tools version check."
     return 0
   fi
 
+  # "|| true": no match must skip the check, not stop the script (set -e, pipefail)
   local LATEST_VER
   LATEST_VER="$(
-    printf '%s' "$HTML" \
-      | grep -oE 'commandlinetools-linux-[0-9]+_latest\.zip' \
+    printf '%s' "$XML" \
+      | sed -n '/<remotePackage path="cmdline-tools;latest">/,/<\/remotePackage>/p' \
+      | { grep -oE 'commandlinetools-linux-[0-9]+_latest\.zip' || true; } \
       | sed -E 's/.*-([0-9]+)_latest\.zip/\1/' \
       | sort -n \
       | tail -n 1
   )"
 
   [[ "$xtrace_was_on" -eq 1 ]] && set -x
-  [[ -n "$LATEST_VER" ]] || return 0
+  if [[ -z "$LATEST_VER" ]]; then
+    echo "WARNING: Can't find the latest cmdline-tools version in $REPOSITORY_URL, skipping the check."
+    return 0
+  fi
 
-  if (( CURRENT_VER < LATEST_VER )); then  # download, unpack and remove sdk archive
+  if (( CURRENT_VER < LATEST_VER )); then
     echo "ERROR: Outdated Android SDK Command-line Tools detected."
     echo "ERROR: Current pinned version: $CURRENT_VER ($SDK_ARCHIVE)"
     echo "ERROR: Latest available version: $LATEST_VER (commandlinetools-linux-${LATEST_VER}_latest.zip)"
