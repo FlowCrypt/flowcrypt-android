@@ -5,13 +5,30 @@
 
 package com.flowcrypt.email.core.msg
 
+import com.flowcrypt.email.Constants
 import com.flowcrypt.email.extensions.kotlin.normalize
 import com.flowcrypt.email.security.pgp.PgpSignature
 import com.flowcrypt.email.util.TestUtil
+import jakarta.activation.DataHandler
+import jakarta.mail.internet.MimeBodyPart
+import jakarta.mail.util.ByteArrayDataSource
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RawBlockParserTest {
+  @Test
+  fun testOpenPgpMimeEncryptedPartAbovePgpmessageLimitIsBuffered() {
+    val size = Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES + 1
+    val part = MimeBodyPart()
+    part.setDataHandler(
+      DataHandler(ByteArrayDataSource(ByteArray(size), "application/octet-stream"))
+    )
+
+    val blocks = RawBlockParser.detectBlocks(part, isOpenPGPMimeEncrypted = true)
+
+    assertEquals(1, blocks.size)
+    assertEquals(size, blocks.first().content.size)
+  }
 
   @Test
   fun testExtractClearTextFromMsgSignedMessagePreserveNewlines() {

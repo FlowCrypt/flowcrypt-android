@@ -163,33 +163,35 @@ object PgpArmor {
   // https://github.com/bcgit/bc-java/blob/bc3b92f1f0e78b82e2584c5fb4b226a13e7f8b3b/pg/src/main/java/org/bouncycastle/openpgp/examples/ClearSignedFileProcessor.java
   fun readSignedClearTextMessage(input: InputStream): CleartextSignedMessage {
     try {
-      ArmoredInputStream(
-        ByteArrayInputStream(input.readBytesWithLimit(Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES))
-      ).use { armoredInput ->
-        val out = LimitedOutputStream(Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES)
-        out.use {
-          val lineOut = ByteArrayOutputStream()
-          var lookAhead = readInputLine(lineOut, armoredInput)
-          if (lookAhead != -1 && armoredInput.isClearText) {
-            var line = lineOut.toByteArray()
-            out.write(line, 0, getLengthWithoutSeparatorOrTrailingWhitespace(line))
-            out.write(lineSeparatorBytes)
-            while (lookAhead != -1 && armoredInput.isClearText) {
-              lookAhead = readInputLine(lineOut, lookAhead, armoredInput)
-              line = lineOut.toByteArray()
+      input.use { source ->
+        ArmoredInputStream(
+          ByteArrayInputStream(source.readBytesWithLimit(Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES))
+        ).use { armoredInput ->
+          val out = LimitedOutputStream(Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES)
+          out.use {
+            val lineOut = ByteArrayOutputStream()
+            var lookAhead = readInputLine(lineOut, armoredInput)
+            if (lookAhead != -1 && armoredInput.isClearText) {
+              var line = lineOut.toByteArray()
               out.write(line, 0, getLengthWithoutSeparatorOrTrailingWhitespace(line))
               out.write(lineSeparatorBytes)
-            }
-          } else {
-            // a single line file
-            if (lookAhead != -1) {
-              val line = lineOut.toByteArray()
-              out.write(line, 0, getLengthWithoutSeparatorOrTrailingWhitespace(line))
-              out.write(lineSeparatorBytes)
+              while (lookAhead != -1 && armoredInput.isClearText) {
+                lookAhead = readInputLine(lineOut, lookAhead, armoredInput)
+                line = lineOut.toByteArray()
+                out.write(line, 0, getLengthWithoutSeparatorOrTrailingWhitespace(line))
+                out.write(lineSeparatorBytes)
+              }
+            } else {
+              // a single line file
+              if (lookAhead != -1) {
+                val line = lineOut.toByteArray()
+                out.write(line, 0, getLengthWithoutSeparatorOrTrailingWhitespace(line))
+                out.write(lineSeparatorBytes)
+              }
             }
           }
+          return CleartextSignedMessage(out, null)
         }
-        return CleartextSignedMessage(out, null)
       }
     } catch (ex: PGPException) {
       throw PGPException("Cleartext format error", ex)

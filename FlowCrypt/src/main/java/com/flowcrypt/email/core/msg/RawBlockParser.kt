@@ -81,7 +81,7 @@ object RawBlockParser {
         listOf(
           RawBlock(
             RawBlockType.PGP_MSG,
-            mimePart.inputStream.readBytesWithLimit(Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES),
+            mimePart.inputStream.readBytesWithLimit(Constants.MAX_ATTACHMENT_SIZE_IN_BYTES),
             isOpenPGPMimeSigned
           )
         )
@@ -95,7 +95,7 @@ object RawBlockParser {
             listOf(
               RawBlock(
                 RawBlockType.PGP_MSG,
-                mimePart.inputStream.readBytesWithLimit(Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES),
+                mimePart.inputStream.readBytesWithLimit(Constants.MAX_ATTACHMENT_SIZE_IN_BYTES),
                 isOpenPGPMimeSigned
               )
             )

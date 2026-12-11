@@ -286,7 +286,7 @@ object PgpMsg {
 
           val contentPart = multiPart.getBodyPart(0)
           val signaturePart = multiPart.getBodyPart(1)
-          val openPGPMIMESignedContent = LimitedOutputStream(Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES).apply {
+          val openPGPMIMESignedContent = LimitedOutputStream(Constants.MAX_ATTACHMENT_SIZE_IN_BYTES).apply {
             contentPart.writeTo(this)
           }.toByteArray()
 
