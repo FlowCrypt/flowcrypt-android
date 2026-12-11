@@ -83,7 +83,7 @@ object PgpSignature {
         val api = PGPainless.getInstance()
         val verificationStream = api.processMessage()
           .onInputStream(
-            ByteArrayInputStream(srcInputStream.readBytesWithLimit(Constants.MAX_PGP_MESSAGE_SIZE_IN_BYTES))
+            ByteArrayInputStream(srcInputStream.readBytesWithLimit(Constants.MAX_ATTACHMENT_SIZE_IN_BYTES))
           )
           .withOptions(
             ConsumerOptions.get(api)

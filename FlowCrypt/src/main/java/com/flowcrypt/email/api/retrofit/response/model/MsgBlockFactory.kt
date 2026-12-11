@@ -8,8 +8,11 @@ package com.flowcrypt.email.api.retrofit.response.model
 
 import android.os.Parcel
 import com.flowcrypt.email.core.msg.RawBlockParser
+import com.flowcrypt.email.extensions.kotlin.asContentTypeOrNull
 import com.flowcrypt.email.security.pgp.PgpKey
 import jakarta.mail.internet.MimePart
+import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets
 
 object MsgBlockFactory {
   val supportedMsgBlockTypes = listOf(
@@ -99,7 +102,13 @@ object MsgBlockFactory {
         type = mimePart.contentType,
         contentId = mimePart.contentID
       )
-      val content = if (mimePart.isMimeType("text/*")) data.decodeToString() else null
+      val content = if (mimePart.isMimeType("text/*")) {
+        val charset = mimePart.contentType.asContentTypeOrNull()
+          ?.parameterList?.get("charset")
+          ?.let { runCatching { Charset.forName(it) }.getOrNull() }
+          ?: StandardCharsets.UTF_8
+        String(data, charset)
+      } else null
       return when (type) {
         MsgBlock.Type.DECRYPTED_ATT -> DecryptedAttMsgBlock(
           content = null,

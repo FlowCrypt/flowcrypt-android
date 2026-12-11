@@ -328,7 +328,7 @@ object PgpMsg {
               MsgBlock.Type.UNKNOWN,
               null,
               MsgBlockError(e.javaClass.simpleName + ": " + e.message),
-              isOpenPGPMimeSigned
+              true
             )
           )
         }

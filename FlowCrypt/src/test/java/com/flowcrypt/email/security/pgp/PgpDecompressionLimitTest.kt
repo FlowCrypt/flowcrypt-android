@@ -29,6 +29,7 @@ import org.pgpainless.key.protection.SecretKeyRingProtector
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.Date
 import java.util.Properties
 
@@ -96,6 +97,38 @@ class PgpDecompressionLimitTest {
     assertTrue(
       "Text attachment content mismatch",
       result.blocks.filterIsInstance<PlainAttMsgBlock>().any { it.content == "hello" }
+    )
+  }
+
+  @Test
+  fun testTextAttachmentUsesDeclaredCharset() {
+    val message = MimeMessage(Session.getInstance(Properties()))
+    val multipart = MimeMultipart()
+    val body = MimeBodyPart()
+    body.setText("message")
+    multipart.addBodyPart(body)
+    val attachment = MimeBodyPart()
+    attachment.setDataHandler(
+      jakarta.activation.DataHandler(
+        ByteArrayDataSource(
+          "café".toByteArray(StandardCharsets.ISO_8859_1),
+          "text/plain; charset=ISO-8859-1"
+        )
+      )
+    )
+    attachment.fileName = "note.txt"
+    multipart.addBodyPart(attachment)
+    message.setContent(multipart)
+    message.saveChanges()
+
+    val result = PgpMsg.processMimeMessage(
+      msg = message,
+      secretKeys = PGPSecretKeyRingCollection(emptyList()),
+      protector = SecretKeyRingProtector.unprotectedKeys()
+    )
+    assertTrue(
+      "Text attachment was not decoded with its declared charset",
+      result.blocks.filterIsInstance<PlainAttMsgBlock>().any { it.content == "café" }
     )
   }
 
