@@ -998,6 +998,43 @@ class MessageDetailsFlowTest : BaseMessageDetailsFlowTest() {
   }
 
   @Test
+  fun testSignatureVerificationCleartextTamperedContentShowsBadSignature() {
+    PrivateKeysManager.savePubKeyToDatabase("pgp/denbond7@flowcrypt.test_pub_primary.asc")
+
+    val msgInfo = getMsgInfo(
+      path = "messages/info/signature_verification_cleartext_only_signed_tampered.json",
+      mimeMsgPath = "messages/mime/signature_verification_cleartext_only_signed_tampered.txt",
+      accountEntity = addAccountToDatabaseRule.accountEntityWithDecryptedInfo
+    )
+    baseCheck(msgInfo)
+
+    testPgpBadges(
+      2,
+      PgpBadgeListAdapter.PgpBadge.Type.NOT_ENCRYPTED,
+      PgpBadgeListAdapter.PgpBadge.Type.BAD_SIGNATURE
+    )
+  }
+
+  @Test
+  fun testSignatureVerificationDetachedTamperedContentShowsBadSignature() {
+    PrivateKeysManager.savePubKeyToDatabase("pgp/denbond7@flowcrypt.test_pub_primary.asc")
+
+    val msgInfo = getMsgInfo(
+      path = "messages/info/signature_verification_detached_only_signed_tampered.json",
+      mimeMsgPath = "messages/mime/signature_verification_detached_only_signed_tampered.txt",
+      useCrLfForMime = true,
+      accountEntity = addAccountToDatabaseRule.accountEntityWithDecryptedInfo
+    )
+    baseCheck(msgInfo)
+
+    testPgpBadges(
+      2,
+      PgpBadgeListAdapter.PgpBadge.Type.NOT_ENCRYPTED,
+      PgpBadgeListAdapter.PgpBadge.Type.BAD_SIGNATURE
+    )
+  }
+
+  @Test
   fun testPrioritizesSignedPlainTextOverUnsignedHtmlAlternative() {
     PrivateKeysManager.savePubKeyToDatabase("pgp/denbond7@flowcrypt.test_pub_primary.asc")
 
