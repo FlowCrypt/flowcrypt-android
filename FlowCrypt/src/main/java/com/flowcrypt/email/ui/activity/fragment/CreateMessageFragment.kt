@@ -109,6 +109,7 @@ import com.flowcrypt.email.ui.adapter.AutoCompleteResultRecyclerViewAdapter
 import com.flowcrypt.email.ui.adapter.FromAddressesAdapter
 import com.flowcrypt.email.ui.adapter.RecipientChipRecyclerViewAdapter
 import com.flowcrypt.email.ui.adapter.recyclerview.itemdecoration.MarginItemDecoration
+import com.flowcrypt.email.util.AttachmentSizeUtils
 import com.flowcrypt.email.util.EmailSignatureUtil
 import com.flowcrypt.email.util.FileAndDirectoryUtils
 import com.flowcrypt.email.util.GeneralUtil
@@ -618,8 +619,8 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
   private fun initDraftCacheDir(context: Context) {
     draftCacheDir = File(context.cacheDir, Constants.DRAFT_CACHE_DIR)
 
-    if (draftCacheDir.exists()) {
-      if (!draftCacheDir.mkdir()) {
+    if (!draftCacheDir.exists()) {
+      if (!draftCacheDir.mkdirs()) {
         Log.e(TAG, "Create cache directory " + draftCacheDir.name + " failed!")
       }
     }
@@ -631,6 +632,13 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
     )
 
+    var copiedBytes = composeMsgViewModel.attachmentsStateFlow.value.sumOf { info ->
+      if (ContentResolver.SCHEME_FILE.equals(info.uri?.scheme, ignoreCase = true)) {
+        info.uri?.path?.let { File(it).length() } ?: 0L
+      } else {
+        0L
+      }
+    }
     extraActionInfo?.atts?.filter {
       //we skip attachments that have SCHEME_FILE as prohibited(unsafe)
       !ContentResolver.SCHEME_FILE.equals(it.uri?.scheme, ignoreCase = true)
@@ -653,12 +661,18 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
 
         try {
           requireContext().contentResolver.openInputStream(uri)?.use { inputStream ->
-            FileUtils.copyInputStreamToFile(inputStream, draftAtt)
+            val remainingBytes =
+              Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES - copiedBytes
+            AttachmentSizeUtils.copyToFileWithLimit(inputStream, draftAtt, remainingBytes)
+            copiedBytes += draftAtt.length()
             composeMsgViewModel.addAttachments(
               listOf(attachmentInfo.copy(uri = Uri.fromFile(draftAtt)))
             )
           }
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+          if (e !is IOException && e !is SecurityException) {
+            throw e
+          }
           e.printStackTrace()
           ExceptionUtil.handleError(e)
           if (!draftAtt.delete()) {
@@ -1058,10 +1072,9 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
    * @return true if the attachment can be added, otherwise false.
    */
   private fun hasAbilityToAddAtt(newAttInfo: AttachmentInfo?): Boolean {
-    val existedAttsSize =
-      (composeMsgViewModel.attachmentsStateFlow.value.sumOf { it.encodedSize.toInt() })
-    val newAttSize = newAttInfo?.encodedSize?.toInt() ?: 0
-    return (existedAttsSize + newAttSize) < Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES
+    return AttachmentSizeUtils.canAddAttachment(
+      composeMsgViewModel.attachmentsStateFlow.value, newAttInfo
+    )
   }
 
 
