@@ -17,6 +17,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 
 /**
  * Regression tests for attachment sizes reported by untrusted content providers.
@@ -105,6 +106,37 @@ class AttachmentSizeUtilsTest {
   }
 
   @Test
+  fun copyToFileClosesInputStream() {
+    val destination = temporaryFolder.newFile("closed.bin")
+    val input = object : ByteArrayInputStream(ByteArray(16)) {
+      var closed = false
+
+      override fun close() {
+        closed = true
+        super.close()
+      }
+    }
+
+    AttachmentSizeUtils.copyToFileWithLimit(input, destination, 1024L)
+
+    assertTrue(input.closed)
+  }
+
+  @Test
+  fun copyToFileRejectsStreamThatStopsMakingProgress() {
+    val destination = temporaryFolder.newFile("stalled.bin")
+    val stalled = object : InputStream() {
+      override fun read(): Int = -1
+      override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+    }
+
+    assertThrows(IOException::class.java) {
+      AttachmentSizeUtils.copyToFileWithLimit(stalled, destination, 1024L)
+    }
+    assertFalse(destination.exists())
+  }
+
+  @Test
   fun limitedInputStreamRejectsBytesBeyondTheLimit() {
     val limited = AttachmentSizeUtils.limitStream(ByteArrayInputStream(ByteArray(4096)), 1024L)
 
@@ -130,6 +162,17 @@ class AttachmentSizeUtilsTest {
     assertThrows(IOException::class.java) {
       repeat(4096) { limited.read() }
     }
+  }
+
+  @Test
+  fun limitedInputStreamRejectsStreamThatStopsMakingProgress() {
+    val stalled = object : InputStream() {
+      override fun read(): Int = -1
+      override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+    }
+    val limited = AttachmentSizeUtils.limitStream(stalled, 1024L)
+
+    assertThrows(IOException::class.java) { limited.read(ByteArray(16)) }
   }
 
   @Test

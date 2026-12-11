@@ -35,23 +35,29 @@ object AttachmentSizeUtils {
 
   /**
    * Copies at most [maxBytes] and removes the partial file if the stream is larger.
+   * The [input] stream is always closed.
    */
   @Throws(IOException::class)
   fun copyToFileWithLimit(input: InputStream, destination: File, maxBytes: Long) {
     var written = 0L
     val buffer = ByteArray(8192)
     try {
-      destination.outputStream().use { output ->
-        while (true) {
-          val read = input.read(buffer)
-          if (read == -1) {
-            break
+      input.use { source ->
+        destination.outputStream().use { output ->
+          while (true) {
+            val read = source.read(buffer)
+            if (read == -1) {
+              break
+            }
+            if (read == 0) {
+              throw IOException("Attachment stream made no progress")
+            }
+            written += read
+            if (written > maxBytes) {
+              throw LimitExceededException()
+            }
+            output.write(buffer, 0, read)
           }
-          written += read
-          if (written > maxBytes) {
-            throw LimitExceededException()
-          }
-          output.write(buffer, 0, read)
         }
       }
     } catch (e: IOException) {
@@ -91,8 +97,21 @@ object AttachmentSizeUtils {
       override fun read(b: ByteArray): Int = read(b, 0, b.size)
 
       override fun read(b: ByteArray, off: Int, len: Int): Int {
-        val allowed = (maxBytes - readBytes + 1).coerceAtMost(len.toLong()).coerceAtLeast(0)
-        return if (allowed == 0L) -1 else account(super.read(b, off, allowed.toInt()))
+        if (len == 0) {
+          return 0
+        }
+        val remaining = maxBytes - readBytes
+        if (remaining < 0) {
+          throw LimitExceededException()
+        }
+        // Ask for one byte beyond the limit so an oversized stream is detected
+        // without silently truncating it.
+        val allowed = remaining.coerceAtMost(len - 1L) + 1L
+        val read = super.read(b, off, allowed.toInt())
+        if (read == 0) {
+          throw IOException("Attachment stream made no progress")
+        }
+        return account(read)
       }
     }
   }
