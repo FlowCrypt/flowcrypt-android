@@ -619,8 +619,8 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
   private fun initDraftCacheDir(context: Context) {
     draftCacheDir = File(context.cacheDir, Constants.DRAFT_CACHE_DIR)
 
-    if (draftCacheDir.exists()) {
-      if (!draftCacheDir.mkdir()) {
+    if (!draftCacheDir.exists()) {
+      if (!draftCacheDir.mkdirs()) {
         Log.e(TAG, "Create cache directory " + draftCacheDir.name + " failed!")
       }
     }
