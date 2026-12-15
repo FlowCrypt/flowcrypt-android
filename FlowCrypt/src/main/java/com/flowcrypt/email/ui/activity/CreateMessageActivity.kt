@@ -131,8 +131,9 @@ class CreateMessageActivity : BaseActivity<ActivityCreateMessageBinding>(),
   fun applyInsetsToSupportEdgeToEdge() {
     ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
       binding.appBarLayout.updatePadding(top = bars.top)
-      binding.root.updatePadding(bottom = bars.bottom)
+      binding.root.updatePadding(bottom = maxOf(bars.bottom, ime.bottom))
       insets
     }
   }
