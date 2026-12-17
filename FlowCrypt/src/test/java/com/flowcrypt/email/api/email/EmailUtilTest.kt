@@ -157,6 +157,63 @@ class EmailUtilTest {
     )
   }
 
+
+  @Test
+  fun testGenReplyMessagePlainOmitsDecryptedQuoteFromEncryptedSource() {
+    val session = Session.getInstance(Properties())
+    val replyToMIME = MimeMessage(
+      session,
+      ByteArrayInputStream(REPLY_TO_MIME_MESSAGE.toByteArray())
+    )
+    val accountEntity = AccountEntity("receiver@receiver.com")
+    val decryptedQuote = "Decrypted quoted content"
+    val quotedText = "\n\nOn yesterday, sender wrote:\n> $decryptedQuote"
+    val outgoingMessageInfo = OutgoingMessageInfo(
+      account = accountEntity.email,
+      subject = "subject",
+      msg = "Reply text",
+      quotedTextForReply = quotedText,
+      hasDecryptedSourceContent = true,
+      decryptedSourceText = quotedText,
+      toRecipients = replyToMIME.from.toList().map { it as InternetAddress },
+      from = InternetAddress(accountEntity.email),
+      encryptionType = MessageEncryptionType.STANDARD,
+      messageType = MessageType.REPLY,
+      uid = 1000
+    )
+
+    val replyMIME = EmailUtil.genReplyMessage(replyToMsg = replyToMIME, info = outgoingMessageInfo)
+    replyMIME.saveChanges()
+    val body = (replyMIME.content as Multipart).getBodyPart(0).content as String
+    assertEquals("Reply text", body)
+    assertTrue(!body.contains(decryptedQuote))
+  }
+
+  @Test
+  fun testPrepareNewMsgPlainOmitsDecryptedSourceTextFromEncryptedSource() {
+    val accountEntity = AccountEntity("junit@example.com")
+    val decryptedSourceText = "\n\n---------- Forwarded message ---------\nDecrypted source"
+    val outgoingMessageInfo = OutgoingMessageInfo(
+      account = accountEntity.email,
+      subject = "Fwd: test",
+      msg = "My note$decryptedSourceText",
+      hasDecryptedSourceContent = true,
+      decryptedSourceText = decryptedSourceText,
+      toRecipients = listOf(InternetAddress("to@example.com")),
+      from = InternetAddress(accountEntity.email),
+      encryptionType = MessageEncryptionType.STANDARD,
+      messageType = MessageType.FORWARD,
+      uid = 1000
+    )
+    val newMsg = runBlocking {
+      EmailUtil.prepareNewMsg(session = Session.getInstance(Properties()), info = outgoingMessageInfo)
+    }
+    newMsg.saveChanges()
+    val body = (newMsg.content as Multipart).getBodyPart(0).content as String
+    assertEquals("My note", body)
+    assertTrue(!body.contains("Decrypted source"))
+  }
+
   companion object {
     private val REPLY_TO_MIME_MESSAGE = """
     Content-Type: text/plain; charset="UTF-8"

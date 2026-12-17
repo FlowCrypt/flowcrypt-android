@@ -113,7 +113,13 @@ object ProcessingOutgoingMessageInfoHelper {
       pubKeys.addAll(SecurityUtils.getSenderPublicKeys(context, senderEmail))
     }
 
+    val hidesDecryptedSource =
+      outgoingMsgInfo.encryptionType != MessageEncryptionType.ENCRYPTED && outgoingMsgInfo.hasDecryptedSourceContent
+
     for (attachmentInfo in outgoingMsgInfo.atts ?: emptyList()) {
+      if (hidesDecryptedSource && attachmentInfo.isDecrypted) {
+        continue
+      }
       var uri: Uri?
       var name: String? = null
 
@@ -175,6 +181,9 @@ object ProcessingOutgoingMessageInfoHelper {
     }
 
     for (candidate in outgoingMsgInfo.forwardedAtts ?: emptyList()) {
+      if (hidesDecryptedSource) {
+        continue
+      }
       candidate.uri?.let { OutgoingAttachmentUriValidator.requireAllowedUri(context, it) }
       if (candidate.isEncryptionAllowed
         && outgoingMsgInfo.encryptionType === MessageEncryptionType.ENCRYPTED

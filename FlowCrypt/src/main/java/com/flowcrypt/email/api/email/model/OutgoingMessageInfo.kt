@@ -42,6 +42,8 @@ data class OutgoingMessageInfo(
   @Expose val timestamp: Long = System.currentTimeMillis(),
   @Expose val signature: String? = null,
   @Expose val quotedTextForReply: String? = null,
+  @Expose val hasDecryptedSourceContent: Boolean = false,
+  @Expose val decryptedSourceText: String? = null,
   @Expose val draftId: String? = null,
   @Expose val draftThreadId: Long? = null,
 ) : Parcelable {
@@ -91,6 +93,8 @@ data class OutgoingMessageInfo(
     if (timestamp != other.timestamp) return false
     if (signature != other.signature) return false
     if (quotedTextForReply != other.quotedTextForReply) return false
+    if (hasDecryptedSourceContent != other.hasDecryptedSourceContent) return false
+    if (decryptedSourceText != other.decryptedSourceText) return false
     if (draftId != other.draftId) return false
     if (draftThreadId != other.draftThreadId) return false
     return true
@@ -114,6 +118,8 @@ data class OutgoingMessageInfo(
     result = 31 * result + timestamp.hashCode()
     result = 31 * result + (signature?.hashCode() ?: 0)
     result = 31 * result + (quotedTextForReply?.hashCode() ?: 0)
+    result = 31 * result + hasDecryptedSourceContent.hashCode()
+    result = 31 * result + (decryptedSourceText?.hashCode() ?: 0)
     result = 31 * result + (draftId?.hashCode() ?: 0)
     result = 31 * result + (draftThreadId?.hashCode() ?: 0)
     return result

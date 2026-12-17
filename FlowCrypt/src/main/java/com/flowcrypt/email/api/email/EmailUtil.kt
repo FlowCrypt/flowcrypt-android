@@ -1349,12 +1349,22 @@ class EmailUtil {
       protector: SecretKeyRingProtector? = null,
       hideArmorMeta: Boolean = false,
     ): BodyPart {
-      val finalText = (info.msg + info.quotedTextForReply).takeIf {
-        info.messageType in arrayOf(
-          MessageType.REPLY,
-          MessageType.REPLY_ALL
-        ) && !info.quotedTextForReply.isNullOrEmpty()
-      } ?: info.msg ?: ""
+      val hidesDecryptedSource =
+        info.encryptionType != MessageEncryptionType.ENCRYPTED && info.hasDecryptedSourceContent
+      var messageText = info.msg ?: ""
+      if (hidesDecryptedSource) {
+        info.decryptedSourceText?.takeIf { it.isNotEmpty() }?.let { sensitiveText ->
+          if (messageText.contains(sensitiveText)) {
+            messageText = messageText.replace(sensitiveText, "")
+          }
+        }
+      }
+      val quotedText = if (hidesDecryptedSource) null else info.quotedTextForReply
+      val finalText = if (info.messageType in arrayOf(MessageType.REPLY, MessageType.REPLY_ALL) && !quotedText.isNullOrEmpty()) {
+        messageText + quotedText
+      } else {
+        messageText
+      }
 
       return if (info.encryptionType == MessageEncryptionType.ENCRYPTED) {
         val encryptedContent = PgpEncryptAndOrSign.encryptAndOrSignMsg(
