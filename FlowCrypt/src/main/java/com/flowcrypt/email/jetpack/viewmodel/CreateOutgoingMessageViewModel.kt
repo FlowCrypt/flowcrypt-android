@@ -65,15 +65,15 @@ class CreateOutgoingMessageViewModel(
       return@withContext try {
         val activeAccount = getActiveAccountSuspend()
           ?: throw IllegalStateException("No active account")
-
-        val replyToMessageEntity = outgoingMessageInfo.replyToMessageEntityId?.let {
+        val preparedOutgoingMessageInfo = outgoingMessageInfo.prepareForSending()
+        val replyToMessageEntity = preparedOutgoingMessageInfo.replyToMessageEntityId?.let {
           roomDatabase.msgDao().getMsgById(it)
         }
-        val template = outgoingMessageInfo.toMessageEntity(
+        val template = preparedOutgoingMessageInfo.toMessageEntity(
           folder = JavaEmailConstants.FOLDER_OUTBOX,
           flags = Flags(Flags.Flag.SEEN),
           replyTo = replyToMessageEntity?.replyToAddresses,
-          password = outgoingMessageInfo.password?.let {
+          password = preparedOutgoingMessageInfo.password?.let {
             KeyStoreCryptoManager.encrypt(String(it)).toByteArray()
           }
         )
@@ -91,18 +91,18 @@ class CreateOutgoingMessageViewModel(
         updateOutgoingMsgCount(activeAccount.email, activeAccount.accountType)
         ProcessingOutgoingMessageInfoHelper.process(
           context = context,
-          originalOutgoingMessageInfo = outgoingMessageInfo.copy(
-            atts = outgoingMessageInfo.atts?.map {
+          originalOutgoingMessageInfo = preparedOutgoingMessageInfo.copy(
+            atts = preparedOutgoingMessageInfo.atts?.map {
               it.copy(
-                email = outgoingMessageInfo.account,
+                email = preparedOutgoingMessageInfo.account,
                 folder = JavaEmailConstants.FOLDER_OUTBOX,
                 uid = messageEntity.uid,
                 type = it.type.ifEmpty { Constants.MIME_TYPE_BINARY_DATA }
               )
             },
-            forwardedAtts = outgoingMessageInfo.forwardedAtts?.map {
+            forwardedAtts = preparedOutgoingMessageInfo.forwardedAtts?.map {
               it.copy(
-                email = outgoingMessageInfo.account,
+                email = preparedOutgoingMessageInfo.account,
                 folder = JavaEmailConstants.FOLDER_OUTBOX,
                 uid = messageEntity.uid,
                 fwdFolder = it.folder,
@@ -119,14 +119,14 @@ class CreateOutgoingMessageViewModel(
             mimeMessage
           )
 
-          if (outgoingMessageInfo.forwardedAtts?.isNotEmpty() == true) {
+          if (preparedOutgoingMessageInfo.forwardedAtts?.isNotEmpty() == true) {
             DownloadForwardedAttachmentsWorker.enqueue(context)
           } else {
             val existingMsgEntity = roomDatabase.msgDao().getMsg(
               messageEntity.account, messageEntity.folder, messageEntity.uid
             ) ?: throw IllegalStateException("A message is not exist")
-            if (outgoingMessageInfo.encryptionType == MessageEncryptionType.ENCRYPTED
-              && outgoingMessageInfo.isPasswordProtected == true
+            if (preparedOutgoingMessageInfo.encryptionType == MessageEncryptionType.ENCRYPTED
+              && preparedOutgoingMessageInfo.isPasswordProtected == true
             ) {
               roomDatabase.msgDao()
                 .update(existingMsgEntity.copy(state = MessageState.NEW_PASSWORD_PROTECTED.value))

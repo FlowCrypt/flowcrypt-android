@@ -1353,11 +1353,7 @@ class EmailUtil {
         info.encryptionType != MessageEncryptionType.ENCRYPTED && info.hasDecryptedSourceContent
       var messageText = info.msg ?: ""
       if (hidesDecryptedSource) {
-        info.decryptedSourceText?.takeIf { it.isNotEmpty() }?.let { sensitiveText ->
-          if (messageText.contains(sensitiveText)) {
-            messageText = messageText.replace(sensitiveText, "")
-          }
-        }
+        messageText = OutgoingMessageInfo.stripDecryptedSourceSegments(messageText)
       }
       val quotedText = if (hidesDecryptedSource) null else info.quotedTextForReply
       val finalText = if (info.messageType in arrayOf(MessageType.REPLY, MessageType.REPLY_ALL) && !quotedText.isNullOrEmpty()) {

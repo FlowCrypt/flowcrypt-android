@@ -301,9 +301,6 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
   private var updatingRecipientsMarker: Boolean = false
   private var originalColor: Int = 0
   private var startOfSessionInMilliseconds = System.currentTimeMillis()
-  private var isQuotedTextAppended: Boolean = false
-  private var isForwardedTextAppended: Boolean = false
-
   private val sourceContentIsEncrypted: Boolean
     get() = args.incomingMessageInfo?.encryptionType == MessageEncryptionType.ENCRYPTED
 
@@ -322,9 +319,10 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
     super.onCreate(savedInstanceState)
     initExtras(activity?.intent)
     val isReplyOrReplyAll = args.messageType in arrayOf(MessageType.REPLY, MessageType.REPLY_ALL)
+    val isDraft = args.messageType == MessageType.DRAFT
     val quotedText = EmailUtil.genReplyContent(args.incomingMessageInfo).takeIf { isReplyOrReplyAll }
     val hasDecryptedSourceContent = sourceContentIsEncrypted && (
-      isReplyOrReplyAll || args.messageType == MessageType.FORWARD
+      isReplyOrReplyAll || args.messageType == MessageType.FORWARD || isDraft
     )
     composeMsgViewModel.updateOutgoingMessageInfo(
       composeMsgViewModel.outgoingMessageInfoStateFlow.value.copy(
@@ -332,7 +330,6 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
         replyToMessageEntityId = args.incomingMessageInfo?.msgEntity?.id,
         quotedTextForReply = quotedText,
         hasDecryptedSourceContent = hasDecryptedSourceContent,
-        decryptedSourceText = quotedText.takeIf { hasDecryptedSourceContent && isReplyOrReplyAll },
         draftThreadId = if (args.incomingMessageInfo?.msgEntity?.isDraft == true) {
           args.incomingMessageInfo?.msgEntity?.threadId
         } else null
@@ -497,7 +494,6 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
         composeMsgViewModel.updateOutgoingMessageInfo(
           composeMsgViewModel.outgoingMessageInfoStateFlow.value.copy(quotedTextForReply = null)
         )
-        isQuotedTextAppended = false
         binding?.iBShowQuotedText?.gone()
         true
       }
@@ -602,34 +598,48 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       return
     }
     val isReplyOrReplyAll = args.messageType in arrayOf(MessageType.REPLY, MessageType.REPLY_ALL)
-    val isForward = args.messageType == MessageType.FORWARD
-    if (!isReplyOrReplyAll && !isForward) {
-      return
-    }
-    val decryptedSourceText = composeMsgViewModel.outgoingMessageInfoStateFlow.value.decryptedSourceText
     if (messageEncryptionType == MessageEncryptionType.STANDARD) {
       binding?.iBShowQuotedText?.gone()
-      if (isForward && isForwardedTextAppended) {
-        binding?.editTextEmailMessage?.setText("")
-        isForwardedTextAppended = false
-      } else if (isReplyOrReplyAll && isQuotedTextAppended) {
-        binding?.editTextEmailMessage?.setText("")
-        isQuotedTextAppended = false
-      } else if (isReplyOrReplyAll && !decryptedSourceText.isNullOrEmpty()) {
-        val currentText = binding?.editTextEmailMessage?.text?.toString() ?: ""
-        if (currentText.contains(decryptedSourceText)) {
-          binding?.editTextEmailMessage?.setText(currentText.replace(decryptedSourceText, ""))
-        }
-      }
-    } else if (isForward && !isForwardedTextAppended && !decryptedSourceText.isNullOrEmpty()) {
       val currentText = binding?.editTextEmailMessage?.text?.toString() ?: ""
-      if (!currentText.contains(decryptedSourceText)) {
-        binding?.editTextEmailMessage?.setText(currentText + decryptedSourceText)
+      val cleanedText = OutgoingMessageInfo.stripDecryptedSourceSegments(currentText)
+      if (cleanedText != currentText) {
+        val cursor = binding?.editTextEmailMessage?.selectionStart ?: 0
+        binding?.editTextEmailMessage?.setText(cleanedText)
+        binding?.editTextEmailMessage?.setSelection(minOf(cursor, cleanedText.length))
       }
-      isForwardedTextAppended = true
-    } else if (isReplyOrReplyAll && composeMsgViewModel.outgoingMessageInfoStateFlow.value.quotedTextForReply != null) {
+    } else if (isReplyOrReplyAll &&
+      composeMsgViewModel.outgoingMessageInfoStateFlow.value.quotedTextForReply != null
+    ) {
       binding?.iBShowQuotedText?.visible()
     }
+    refreshAttachmentsForEncryptionMode()
+  }
+
+  private fun refreshAttachmentsForEncryptionMode() {
+    val allAttachments = composeMsgViewModel.attachmentsStateFlow.value
+    val hidesDecryptedSource =
+      sourceContentIsEncrypted && composeMsgViewModel.msgEncryptionType == MessageEncryptionType.STANDARD
+    val forwardedAttachments = allAttachments.filter {
+      it.id != null && it.isLazyForwarded && !(hidesDecryptedSource && it.isDecrypted)
+    }
+    val addedAttachments = (allAttachments - forwardedAttachments.toSet())
+      .filterNot { hidesDecryptedSource && it.isDecrypted }
+      .mapIndexed { index, attachmentInfo ->
+        attachmentInfo.copy(path = index.toString())
+      }
+    composeMsgViewModel.updateOutgoingMessageInfo(
+      composeMsgViewModel.outgoingMessageInfoStateFlow.value.copy(
+        atts = addedAttachments,
+        forwardedAtts = forwardedAttachments
+      )
+    )
+    attachmentsRecyclerViewAdapter.submitList(
+      if (hidesDecryptedSource) {
+        allAttachments.filterNot { it.isDecrypted }
+      } else {
+        allAttachments
+      }
+    )
   }
 
   private fun attachFile() {
@@ -882,13 +892,19 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       registerForContextMenu(this)
       setOnClickListener { v ->
         val currentCursorPosition = binding?.editTextEmailMessage?.selectionStart ?: 0
+        val quote = EmailUtil.genReplyContent(args.incomingMessageInfo).let { content ->
+          if (sourceContentIsEncrypted) {
+            OutgoingMessageInfo.wrapDecryptedSourceSegment(content)
+          } else {
+            content
+          }
+        }
         if (binding?.editTextEmailMessage?.text?.isNotEmpty() == true) {
-          binding?.editTextEmailMessage?.append("\n" + EmailUtil.genReplyContent(args.incomingMessageInfo))
+          binding?.editTextEmailMessage?.append("\n" + quote)
         } else {
-          binding?.editTextEmailMessage?.append(EmailUtil.genReplyContent(args.incomingMessageInfo))
+          binding?.editTextEmailMessage?.append(quote)
         }
         binding?.editTextEmailMessage?.setSelection(currentCursorPosition)
-        isQuotedTextAppended = true
 
         composeMsgViewModel.updateOutgoingMessageInfo(
           composeMsgViewModel.outgoingMessageInfoStateFlow.value.copy(quotedTextForReply = null)
@@ -1068,7 +1084,13 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
     binding?.editTextEmailMessage?.showKeyboard()
 
     if (args.messageType == MessageType.DRAFT) {
-      binding?.editTextEmailMessage?.setText(args.incomingMessageInfo?.text)
+      val draftText = args.incomingMessageInfo?.text
+      val textToShow = if (sourceContentIsEncrypted && composeMsgViewModel.msgEncryptionType == MessageEncryptionType.STANDARD) {
+        OutgoingMessageInfo.stripDecryptedSourceSegments(draftText ?: "")
+      } else {
+        draftText
+      }
+      binding?.editTextEmailMessage?.setText(textToShow)
     }
 
     when (args.messageType) {
@@ -1100,15 +1122,18 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       }
     }
 
-    if (sourceContentIsEncrypted) {
-      composeMsgViewModel.updateOutgoingMessageInfo(
-        composeMsgViewModel.outgoingMessageInfoStateFlow.value.copy(decryptedSourceText = initializationData.body)
-      )
+    val body = initializationData.body ?: ""
+    val markedBody = if (sourceContentIsEncrypted) {
+      OutgoingMessageInfo.wrapDecryptedSourceSegment(body)
+    } else {
+      body
     }
-    if (!(sourceContentIsEncrypted && composeMsgViewModel.msgEncryptionType == MessageEncryptionType.STANDARD)) {
-      binding?.editTextEmailMessage?.setText(initializationData.body)
-      isForwardedTextAppended = true
+    val textToShow = if (sourceContentIsEncrypted && composeMsgViewModel.msgEncryptionType == MessageEncryptionType.STANDARD) {
+      OutgoingMessageInfo.stripDecryptedSourceSegments(markedBody)
+    } else {
+      markedBody
     }
+    binding?.editTextEmailMessage?.setText(textToShow)
   }
 
   /**
@@ -1447,8 +1472,13 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
 
     launchAndRepeatWithViewLifecycle {
       composeMsgViewModel.attachmentsStateFlow.collect { allAttachments ->
-        val forwardedAttachments = allAttachments.filter { it.id != null && it.isLazyForwarded }
+        val hidesDecryptedSource =
+          sourceContentIsEncrypted && composeMsgViewModel.msgEncryptionType == MessageEncryptionType.STANDARD
+        val forwardedAttachments = allAttachments.filter {
+          it.id != null && it.isLazyForwarded && !(hidesDecryptedSource && it.isDecrypted)
+        }
         val addedAttachments = (allAttachments - forwardedAttachments.toSet())
+          .filterNot { hidesDecryptedSource && it.isDecrypted }
           .mapIndexed { index, attachmentInfo ->
             attachmentInfo.copy(path = index.toString())
           }
@@ -1460,7 +1490,13 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
           )
         )
 
-        attachmentsRecyclerViewAdapter.submitList(allAttachments)
+        attachmentsRecyclerViewAdapter.submitList(
+          if (hidesDecryptedSource) {
+            allAttachments.filterNot { it.isDecrypted }
+          } else {
+            allAttachments
+          }
+        )
       }
     }
 
