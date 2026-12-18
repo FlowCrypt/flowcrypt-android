@@ -65,6 +65,7 @@
             android:exported="true"
             android:screenOrientation="portrait"
             android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize"
             tools:ignore="DiscouragedApi">
             <nav-graph android:value="@navigation/create_msg_graph" />
 
