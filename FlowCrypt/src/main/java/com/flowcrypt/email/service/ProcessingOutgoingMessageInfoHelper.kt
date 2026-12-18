@@ -22,12 +22,12 @@ import com.flowcrypt.email.extensions.replaceWithCachedRecipients
 import com.flowcrypt.email.model.MessageEncryptionType
 import com.flowcrypt.email.security.SecurityUtils
 import com.flowcrypt.email.security.pgp.PgpEncryptAndOrSign
+import com.flowcrypt.email.util.AttachmentSizeUtils
 import com.flowcrypt.email.util.FileAndDirectoryUtils
 import com.flowcrypt.email.util.OutgoingAttachmentUriValidator
 import jakarta.mail.Message
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.apache.commons.io.FileUtils
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -113,9 +113,14 @@ object ProcessingOutgoingMessageInfoHelper {
       pubKeys.addAll(SecurityUtils.getSenderPublicKeys(context, senderEmail))
     }
 
+    var cachedBytes = 0L
     for (attachmentInfo in outgoingMsgInfo.atts ?: emptyList()) {
       var uri: Uri?
       var name: String? = null
+      if (cachedBytes >= Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES) {
+        throw IOException("Attachment size limit exceeded")
+      }
+      val remainingBytes = Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES - cachedBytes
 
       val origFileUri = attachmentInfo.uri
       var originalFileInputStream: InputStream? = null
@@ -140,12 +145,23 @@ object ProcessingOutgoingMessageInfoHelper {
             attsCacheDir, encryptedTempFile.name
           )
         }
-        PgpEncryptAndOrSign.encryptAndOrSign(
-          srcInputStream = originalFileInputStream,
-          destOutputStream = encryptedTempFile.outputStream(),
-          pubKeys = requireNotNull(pubKeys),
-          fileName = originalAttName,
-        )
+        try {
+          encryptedTempFile.outputStream().use { fileOutput ->
+            val limitedOutput = AttachmentSizeUtils.limitOutputStream(fileOutput, remainingBytes)
+            PgpEncryptAndOrSign.encryptAndOrSign(
+              srcInputStream = AttachmentSizeUtils.limitStream(
+                originalFileInputStream, remainingBytes
+              ),
+              destOutputStream = limitedOutput,
+              pubKeys = requireNotNull(pubKeys),
+              fileName = originalAttName,
+            )
+            cachedBytes += limitedOutput.bytesWritten
+          }
+        } catch (e: Exception) {
+          encryptedTempFile.delete()
+          throw e
+        }
         uri = Uri.fromFile(encryptedTempFile)
         name = encryptedTempFile.name
       } else {
@@ -155,7 +171,10 @@ object ProcessingOutgoingMessageInfoHelper {
             FileAndDirectoryUtils.createFileWithIncreasedIndex(attsCacheDir, cachedAtt.name)
         }
 
-        FileUtils.copyInputStreamToFile(originalFileInputStream, cachedAtt)
+        AttachmentSizeUtils.copyToFileWithLimit(
+          originalFileInputStream, cachedAtt, remainingBytes
+        )
+        cachedBytes += cachedAtt.length()
         uri = Uri.fromFile(cachedAtt)
       }
 
