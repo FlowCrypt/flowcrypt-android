@@ -5,6 +5,7 @@
 
 package com.flowcrypt.email.api.email
 
+import com.flowcrypt.email.api.email.model.AttachmentInfo
 import com.flowcrypt.email.api.email.model.IncomingMessageInfo
 import com.flowcrypt.email.api.email.model.LocalFolder
 import com.flowcrypt.email.api.email.model.OutgoingMessageInfo
@@ -155,6 +156,110 @@ class EmailUtilTest {
       replyToMIME.getHeader(JavaEmailConstants.HEADER_MESSAGE_ID),
       replyMIME.getHeader("References")
     )
+  }
+
+
+  @Test
+  fun testGenReplyMessagePlainOmitsDecryptedQuoteFromEncryptedSource() {
+    val session = Session.getInstance(Properties())
+    val replyToMIME = MimeMessage(
+      session,
+      ByteArrayInputStream(REPLY_TO_MIME_MESSAGE.toByteArray())
+    )
+    val accountEntity = AccountEntity("receiver@receiver.com")
+    val decryptedQuote = "Decrypted quoted content"
+    val quotedText = "\n\nOn yesterday, sender wrote:\n> $decryptedQuote"
+    val outgoingMessageInfo = OutgoingMessageInfo(
+      account = accountEntity.email,
+      subject = "subject",
+      msg = "Reply text",
+      quotedTextForReply = quotedText,
+      hasDecryptedSourceContent = true,
+      toRecipients = replyToMIME.from.toList().map { it as InternetAddress },
+      from = InternetAddress(accountEntity.email),
+      encryptionType = MessageEncryptionType.STANDARD,
+      messageType = MessageType.REPLY,
+      uid = 1000
+    )
+
+    val replyMIME = EmailUtil.genReplyMessage(replyToMsg = replyToMIME, info = outgoingMessageInfo)
+    replyMIME.saveChanges()
+    val body = (replyMIME.content as Multipart).getBodyPart(0).content as String
+    assertEquals("Reply text", body)
+    assertTrue(!body.contains(decryptedQuote))
+  }
+
+  @Test
+  fun testPrepareNewMsgPlainOmitsDecryptedSourceTextFromEncryptedSource() {
+    val accountEntity = AccountEntity("junit@example.com")
+    val decryptedSourceText = "\n\n---------- Forwarded message ---------\nDecrypted source"
+    val outgoingMessageInfo = OutgoingMessageInfo(
+      account = accountEntity.email,
+      subject = "Fwd: test",
+      msg = "My note" + OutgoingMessageInfo.wrapDecryptedSourceSegment(decryptedSourceText),
+      hasDecryptedSourceContent = true,
+      toRecipients = listOf(InternetAddress("to@example.com")),
+      from = InternetAddress(accountEntity.email),
+      encryptionType = MessageEncryptionType.STANDARD,
+      messageType = MessageType.FORWARD,
+      uid = 1000
+    )
+    val newMsg = runBlocking {
+      EmailUtil.prepareNewMsg(session = Session.getInstance(Properties()), info = outgoingMessageInfo)
+    }
+    newMsg.saveChanges()
+    val body = (newMsg.content as Multipart).getBodyPart(0).content as String
+    assertEquals("My note", body)
+    assertTrue(!body.contains("Decrypted source"))
+  }
+
+  @Test
+  fun testDecryptedSourceSegmentsRemovedWithoutTouchingUserText() {
+    val userTextBefore = "My note\n"
+    val userTextAfter = "\nSignature"
+    val marked = userTextBefore +
+        OutgoingMessageInfo.wrapDecryptedSourceSegment("edited decrypted quote") +
+        userTextAfter
+    assertEquals(
+      userTextBefore + userTextAfter,
+      OutgoingMessageInfo.stripDecryptedSourceSegments(marked)
+    )
+    assertEquals(
+      userTextBefore + "edited decrypted quote" + userTextAfter,
+      OutgoingMessageInfo.removeDecryptedSourceMarkers(marked)
+    )
+  }
+
+  @Test
+  fun testPrepareForSendingRemovesDecryptedSourceSegmentsAndAttachments() {
+    val sourceAttachment = AttachmentInfo(name = "secret.txt", isDecrypted = true)
+    val userAttachment = AttachmentInfo(name = "note.txt", isDecrypted = false)
+    val markedMsg = "My note" +
+        OutgoingMessageInfo.wrapDecryptedSourceSegment("Decrypted source") +
+        "\nSignature"
+    val outgoingMessageInfo = OutgoingMessageInfo(
+      account = "junit@example.com",
+      msg = markedMsg,
+      quotedTextForReply = OutgoingMessageInfo.wrapDecryptedSourceSegment("Decrypted quote"),
+      hasDecryptedSourceContent = true,
+      atts = listOf(sourceAttachment, userAttachment),
+      forwardedAtts = listOf(sourceAttachment),
+      encryptionType = MessageEncryptionType.STANDARD,
+      messageType = MessageType.FORWARD
+    )
+    val prepared = outgoingMessageInfo.prepareForSending()
+    assertEquals("My note\nSignature", prepared.msg)
+    assertEquals(null, prepared.quotedTextForReply)
+    assertEquals(listOf(userAttachment), prepared.atts)
+    assertTrue(prepared.forwardedAtts.isNullOrEmpty())
+
+    val encryptedPrepared = outgoingMessageInfo.copy(
+      encryptionType = MessageEncryptionType.ENCRYPTED
+    ).prepareForSending()
+    assertEquals("My noteDecrypted source\nSignature", encryptedPrepared.msg)
+    assertEquals("Decrypted quote", encryptedPrepared.quotedTextForReply)
+    assertEquals(2, encryptedPrepared.atts?.size)
+    assertEquals(1, encryptedPrepared.forwardedAtts?.size)
   }
 
   companion object {

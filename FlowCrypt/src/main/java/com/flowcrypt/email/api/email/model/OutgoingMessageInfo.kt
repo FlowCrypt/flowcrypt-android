@@ -42,6 +42,7 @@ data class OutgoingMessageInfo(
   @Expose val timestamp: Long = System.currentTimeMillis(),
   @Expose val signature: String? = null,
   @Expose val quotedTextForReply: String? = null,
+  @Expose val hasDecryptedSourceContent: Boolean = false,
   @Expose val draftId: String? = null,
   @Expose val draftThreadId: Long? = null,
 ) : Parcelable {
@@ -91,6 +92,7 @@ data class OutgoingMessageInfo(
     if (timestamp != other.timestamp) return false
     if (signature != other.signature) return false
     if (quotedTextForReply != other.quotedTextForReply) return false
+    if (hasDecryptedSourceContent != other.hasDecryptedSourceContent) return false
     if (draftId != other.draftId) return false
     if (draftThreadId != other.draftThreadId) return false
     return true
@@ -114,9 +116,45 @@ data class OutgoingMessageInfo(
     result = 31 * result + timestamp.hashCode()
     result = 31 * result + (signature?.hashCode() ?: 0)
     result = 31 * result + (quotedTextForReply?.hashCode() ?: 0)
+    result = 31 * result + hasDecryptedSourceContent.hashCode()
     result = 31 * result + (draftId?.hashCode() ?: 0)
     result = 31 * result + (draftThreadId?.hashCode() ?: 0)
     return result
+  }
+
+  fun markQuotedTextForDraft(): OutgoingMessageInfo {
+    if (encryptionType != MessageEncryptionType.ENCRYPTED ||
+      !hasDecryptedSourceContent ||
+      quotedTextForReply.isNullOrEmpty() ||
+      quotedTextForReply.contains(DECRYPTED_SOURCE_START_MARKER)
+    ) {
+      return this
+    }
+    return copy(quotedTextForReply = wrapDecryptedSourceSegment(quotedTextForReply))
+  }
+
+  fun prepareForSending(): OutgoingMessageInfo {
+    val hidesDecryptedSource =
+      encryptionType != MessageEncryptionType.ENCRYPTED && hasDecryptedSourceContent
+    val cleanedMsg = msg?.let {
+      if (hidesDecryptedSource) {
+        stripDecryptedSourceSegments(it)
+      } else {
+        removeDecryptedSourceMarkers(it)
+      }
+    }
+    val cleanedQuotedText = quotedTextForReply?.let {
+      when {
+        hidesDecryptedSource -> null
+        else -> removeDecryptedSourceMarkers(it)
+      }
+    }
+    return copy(
+      msg = cleanedMsg,
+      quotedTextForReply = cleanedQuotedText,
+      atts = if (hidesDecryptedSource) atts?.filterNot { it.isDecrypted } else atts,
+      forwardedAtts = if (hidesDecryptedSource) emptyList() else forwardedAtts
+    )
   }
 
   fun toMessageEntity(
@@ -152,5 +190,36 @@ data class OutgoingMessageInfo(
       draftId = draftId,
       threadId = draftThreadId
     )
+  }
+
+  companion object {
+    const val DECRYPTED_SOURCE_START_MARKER = "\u2063\u200B\u2063\u200C"
+    const val DECRYPTED_SOURCE_END_MARKER = "\u200C\u2063\u200B\u2063"
+
+    fun wrapDecryptedSourceSegment(text: String): String =
+      DECRYPTED_SOURCE_START_MARKER + text + DECRYPTED_SOURCE_END_MARKER
+
+    fun removeDecryptedSourceMarkers(text: String): String =
+      text.replace(DECRYPTED_SOURCE_START_MARKER, "").replace(DECRYPTED_SOURCE_END_MARKER, "")
+
+    fun stripDecryptedSourceSegments(text: String): String {
+      var result = text
+      while (true) {
+        val start = result.indexOf(DECRYPTED_SOURCE_START_MARKER)
+        if (start < 0) {
+          break
+        }
+        val end = result.indexOf(
+          DECRYPTED_SOURCE_END_MARKER,
+          start + DECRYPTED_SOURCE_START_MARKER.length
+        )
+        result = if (end < 0) {
+          result.substring(0, start)
+        } else {
+          result.substring(0, start) + result.substring(end + DECRYPTED_SOURCE_END_MARKER.length)
+        }
+      }
+      return removeDecryptedSourceMarkers(result)
+    }
   }
 }

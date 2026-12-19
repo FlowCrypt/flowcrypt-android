@@ -201,10 +201,11 @@ class DraftViewModel(
         }
 
         sessionDraftMessageEntity?.let { draftMessageEntity ->
+          val draftOutgoingMessageInfo = outgoingMessageInfo.markQuotedTextForDraft()
           val mimeMessage = EmailUtil.genMessage(
             context = getApplication(),
             accountEntity = activeAccount,
-            outgoingMsgInfo = outgoingMessageInfo,
+            outgoingMsgInfo = draftOutgoingMessageInfo,
             signingRequired = false,
             hideArmorMeta = activeAccount.clientConfiguration?.shouldHideArmorMeta() == true
           )
