@@ -7,13 +7,16 @@ package com.flowcrypt.email.security.pgp
 
 import com.flowcrypt.email.BuildConfig
 import com.flowcrypt.email.FlowCryptApplication
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.armor
 import com.flowcrypt.email.security.model.Algo
 import com.flowcrypt.email.security.model.KeyId
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import com.flowcrypt.email.util.TestUtil
 import org.bouncycastle.openpgp.PGPException
+import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.bouncycastle.openpgp.PGPSecretKeyRing
+import org.bouncycastle.openpgp.PGPSignature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -133,6 +136,84 @@ class PgpKeyTest {
       publicKey = expected.publicKey
     )
     assertEquals(expected, actual)
+  }
+
+  @Test
+  fun testForeignRevocationSignatureDoesNotMarkKeyRevoked() {
+    val targetRing = PgpKey.parseKeys(
+      source = TestUtil.readResourceAsString(
+        "pgp/keys/default@flowcrypt.test_fisrtKey_pub.asc"
+      )
+    ).getAllKeys().first() as PGPPublicKeyRing
+    val attackerRevokedKey = TestUtil.readResourceAsString(
+      "pgp/keys/default@flowcrypt.test_secondKey_pub_revoked.asc"
+    )
+    val attackerRing = PgpKey.parseKeys(source = attackerRevokedKey)
+      .getAllKeys().first() as PGPPublicKeyRing
+    val foreignRevocation = attackerRing.publicKey
+      .getSignaturesOfType(PGPSignature.KEY_REVOCATION)
+      .asSequence().first()
+
+    // A foreign revocation packet must not mark the target key as revoked.
+    val forgedPrimaryKey = PGPPublicKey.addCertification(targetRing.publicKey, foreignRevocation)
+    val forgedRing = PGPPublicKeyRing(
+      listOf(forgedPrimaryKey) + targetRing.publicKeys.asSequence().drop(1).toList()
+    )
+    val forgedDetails = PgpKey.parseKeys(source = forgedRing.armor()).pgpKeyDetailsList.single()
+    assertFalse(
+      "Foreign revocation signature must not mark the key as revoked",
+      forgedDetails.isRevoked
+    )
+    assertTrue(
+      "Key with foreign revocation signature must remain usable for encryption",
+      forgedDetails.usableForEncryption
+    )
+    assertTrue(
+      "Key with foreign revocation signature must remain usable for signing",
+      forgedDetails.usableForSigning
+    )
+
+    // A genuine self-revocation must still be reported as revoked.
+    val genuinelyRevokedDetails = PgpKey.parseKeys(source = attackerRevokedKey)
+      .pgpKeyDetailsList.single()
+    assertTrue(
+      "Genuine self-revocation must still mark the key as revoked",
+      genuinelyRevokedDetails.isRevoked
+    )
+    assertFalse(
+      "Genuinely revoked key must not be usable for encryption",
+      genuinelyRevokedDetails.usableForEncryption
+    )
+  }
+
+  @Test
+  fun testForeignSubkeyRevocationSignatureDoesNotDisableKey() {
+    val targetRing = PgpKey.parseKeys(
+      source = TestUtil.readResourceAsString(
+        "pgp/keys/default@flowcrypt.test_fisrtKey_pub.asc"
+      )
+    ).getAllKeys().first() as PGPPublicKeyRing
+    val attackerRing = PgpKey.parseKeys(
+      source = TestUtil.readResourceAsString("pgp/keys/rich@flowcrypt.test_pub.asc")
+    ).getAllKeys().first() as PGPPublicKeyRing
+    val foreignSubkeyRevocation = attackerRing.publicKeys.asSequence()
+      .flatMap { it.signatures.asSequence().map { sig -> sig as PGPSignature } }
+      .first { it.signatureType == PGPSignature.SUBKEY_REVOCATION }
+    val targetKeys = targetRing.publicKeys.asSequence().toList()
+    val forgedSubkey = PGPPublicKey.addCertification(targetKeys[1], foreignSubkeyRevocation)
+    val forgedRing = PGPPublicKeyRing(targetKeys.mapIndexed { index, key ->
+      if (index == 1) forgedSubkey else key
+    })
+
+    val forgedDetails = PgpKey.parseKeys(source = forgedRing.armor()).pgpKeyDetailsList.single()
+    assertFalse(
+      "Foreign subkey revocation signature must not mark the key as revoked",
+      forgedDetails.isRevoked
+    )
+    assertTrue(
+      "Key with foreign subkey revocation signature must remain usable for encryption",
+      forgedDetails.usableForEncryption
+    )
   }
 
   @Test

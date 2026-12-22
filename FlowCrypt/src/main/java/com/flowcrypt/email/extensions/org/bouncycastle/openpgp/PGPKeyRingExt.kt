@@ -6,6 +6,7 @@
 package com.flowcrypt.email.extensions.org.bouncycastle.openpgp
 
 import androidx.annotation.WorkerThread
+import com.flowcrypt.email.extensions.org.pgpainless.key.info.isRevoked
 import com.flowcrypt.email.extensions.org.pgpainless.key.info.usableForEncryption
 import com.flowcrypt.email.extensions.org.pgpainless.key.info.usableForSigning
 import com.flowcrypt.email.security.SecurityUtils
@@ -81,7 +82,7 @@ fun PGPKeyRing.toPgpKeyRingDetails(hideArmorMeta: Boolean = false): PgpKeyRingDe
   return PgpKeyRingDetails(
     isFullyDecrypted = keyRingInfo.isFullyDecrypted,
     isFullyEncrypted = keyRingInfo.isFullyEncrypted,
-    isRevoked = getPublicKey().hasRevocation(),
+    isRevoked = keyRingInfo.isRevoked,
     usableForEncryption = keyRingInfo.usableForEncryption,
     usableForSigning = keyRingInfo.usableForSigning,
     privateKey = privateKey,

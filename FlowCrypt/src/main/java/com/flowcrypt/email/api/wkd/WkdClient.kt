@@ -11,6 +11,7 @@ import com.flowcrypt.email.api.retrofit.ApiHelper
 import com.flowcrypt.email.api.retrofit.RetrofitApiServiceInterface
 import com.flowcrypt.email.extensions.java.io.readBytesWithLimit
 import com.flowcrypt.email.extensions.kotlin.isValidEmail
+import com.flowcrypt.email.security.pgp.sanitizeRevocationSignatures
 import com.flowcrypt.email.util.BetterInternetAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -126,7 +127,7 @@ object WkdClient {
       val keys = PGPPublicKeyRingCollection(
         PGPainless.getInstance().readKey().parseKeysOrCertificates(responseBytes)
           .map { it.getPGPPublicKeyRing() }
-      )
+      ).sanitizeRevocationSignatures()
       return@withContext UrlLookupResult(true, keys)
     }
   }

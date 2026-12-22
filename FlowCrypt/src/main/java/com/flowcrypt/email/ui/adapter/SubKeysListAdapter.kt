@@ -21,6 +21,7 @@ import com.flowcrypt.email.extensions.org.pgpainless.key.info.generateKeyCapabil
 import com.flowcrypt.email.extensions.org.pgpainless.key.info.getPubKeysWithoutPrimary
 import com.flowcrypt.email.util.DateTimeUtil
 import com.flowcrypt.email.util.GeneralUtil
+import org.bouncycastle.bcpg.KeyIdentifier
 import org.bouncycastle.openpgp.PGPPublicKey
 import org.pgpainless.algorithm.PublicKeyAlgorithm
 import org.pgpainless.key.OpenPgpFingerprint
@@ -92,10 +93,13 @@ class SubKeysListAdapter(private var keyRingInfo: KeyRingInfo? = null) :
         null
       )
 
+      val isRevoked =
+        keyRingInfo?.getSubkeyRevocationSignature(KeyIdentifier(publicKey.keyID)) != null
+
       binding.textViewStatusValue.apply {
-        backgroundTintList = publicKey.getStatusColorStateList(context)
-        setCompoundDrawablesWithIntrinsicBounds(publicKey.getStatusIconResId(), 0, 0, 0)
-        text = publicKey.getStatusText(context)
+        backgroundTintList = publicKey.getStatusColorStateList(context, isRevoked)
+        setCompoundDrawablesWithIntrinsicBounds(publicKey.getStatusIconResId(isRevoked), 0, 0, 0)
+        text = publicKey.getStatusText(context, isRevoked)
       }
     }
   }

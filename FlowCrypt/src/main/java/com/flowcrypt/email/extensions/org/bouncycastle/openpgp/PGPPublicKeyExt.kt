@@ -31,18 +31,17 @@ fun PGPPublicKey.getExpirationDate(): Date? = validSeconds.takeIf { it != 0L }?.
   Date(creationTime.time + TimeUnit.SECONDS.toMillis(it))
 }
 
-fun PGPPublicKey.getStatusColorStateList(context: Context): ColorStateList? {
+fun PGPPublicKey.getStatusColorStateList(context: Context, isRevoked: Boolean): ColorStateList? {
   return ContextCompat.getColorStateList(
     context, when {
-      hasRevocation() -> R.color.red
+      isRevoked -> R.color.red
       getExpirationDate()?.before(Date()) == true -> R.color.orange
       else -> R.color.colorPrimary
     }
   )
 }
 
-fun PGPPublicKey.getStatusIconResId(): Int {
-  val isRevoked = hasRevocation()
+fun PGPPublicKey.getStatusIconResId(isRevoked: Boolean): Int {
   val isExpired = getExpirationDate()?.let { System.currentTimeMillis() > it.time } ?: false
 
   return when {
@@ -52,8 +51,7 @@ fun PGPPublicKey.getStatusIconResId(): Int {
   }
 }
 
-fun PGPPublicKey.getStatusText(context: Context): String {
-  val isRevoked = hasRevocation()
+fun PGPPublicKey.getStatusText(context: Context, isRevoked: Boolean): String {
   val isExpired = getExpirationDate()?.let { System.currentTimeMillis() > it.time } ?: false
   return when {
     isRevoked -> context.getString(R.string.revoked)

@@ -38,6 +38,7 @@ import com.flowcrypt.email.security.SecurityUtils
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import com.flowcrypt.email.security.pgp.PgpDecryptAndOrVerify
 import com.flowcrypt.email.security.pgp.PgpEncryptAndOrSign
+import com.flowcrypt.email.security.pgp.sanitizeRevocationSignatures
 import com.flowcrypt.email.util.GeneralUtil
 import com.flowcrypt.email.util.OutgoingMessagesManager
 import com.flowcrypt.email.util.SharedPreferencesHelper
@@ -1318,7 +1319,7 @@ class EmailUtil {
       val keys = PGPSecretKeyRingCollection(
         PGPainless.getInstance().readKey().parseKeys(accountEntity.servicePgpPrivateKey)
           .map { it.pgpSecretKeyRing }
-      )
+      ).sanitizeRevocationSignatures()
 
       val replyToMessageEntity =
         FlowCryptRoomDatabase.getDatabase(context).msgDao().getMsgById(replyToMessageEntityId)

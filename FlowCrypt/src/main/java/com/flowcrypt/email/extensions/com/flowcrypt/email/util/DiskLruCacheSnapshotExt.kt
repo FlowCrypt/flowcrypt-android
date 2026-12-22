@@ -12,6 +12,7 @@ import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.extensions.kotlin.processing
 import com.flowcrypt.email.security.pgp.PgpDecryptAndOrVerify
 import com.flowcrypt.email.security.pgp.PgpMsg
+import com.flowcrypt.email.security.pgp.sanitizeRevocationSignatures
 import com.flowcrypt.email.util.cache.DiskLruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,7 +39,7 @@ suspend fun DiskLruCache.Snapshot.processing(
       val keys = PGPSecretKeyRingCollection(
         PGPainless.getInstance().readKey().parseKeys(accountEntity.servicePgpPrivateKey)
           .map { it.pgpSecretKeyRing }
-      )
+      ).sanitizeRevocationSignatures()
 
       val decryptionStream = PgpDecryptAndOrVerify.genDecryptionStream(
         srcInputStream = inputStream,

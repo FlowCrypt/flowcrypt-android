@@ -79,7 +79,7 @@ object PgpEncryptAndOrSign {
           PGPSecretKeyRingCollection(
             PGPainless.getInstance().readKey().parseKeys(armoredInputStream)
               .map { openPGPKey -> openPGPKey.pgpSecretKeyRing }
-          )
+          ).sanitizeRevocationSignatures()
         }
       }
     }

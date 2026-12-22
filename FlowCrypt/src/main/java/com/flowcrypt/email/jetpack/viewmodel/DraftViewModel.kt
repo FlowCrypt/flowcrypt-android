@@ -27,6 +27,7 @@ import com.flowcrypt.email.jetpack.workmanager.sync.DeleteDraftsWorker
 import com.flowcrypt.email.jetpack.workmanager.sync.UploadDraftsWorker
 import com.flowcrypt.email.security.KeyStoreCryptoManager
 import com.flowcrypt.email.security.pgp.PgpDecryptAndOrVerify
+import com.flowcrypt.email.security.pgp.sanitizeRevocationSignatures
 import com.flowcrypt.email.util.CacheManager
 import com.flowcrypt.email.util.FileAndDirectoryUtils
 import com.flowcrypt.email.util.coroutines.runners.ControlledRunner
@@ -215,7 +216,7 @@ class DraftViewModel(
                   val keys = PGPSecretKeyRingCollection(
                     PGPainless.getInstance().readKey().parseKeys(activeAccount.servicePgpPrivateKey)
                       .map { it.pgpSecretKeyRing }
-                  )
+                  ).sanitizeRevocationSignatures()
 
                   val decryptionStream = PgpDecryptAndOrVerify.genDecryptionStream(
                     srcInputStream = inputStream,

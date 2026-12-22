@@ -5,6 +5,7 @@
 
 package com.flowcrypt.email.extensions.kotlin
 
+import com.flowcrypt.email.security.pgp.sanitizeRevocationSignatures
 import org.bouncycastle.bcpg.ArmoredInputStream
 import org.bouncycastle.openpgp.PGPPublicKeyRingCollection
 import org.bouncycastle.openpgp.PGPSecretKeyRingCollection
@@ -22,7 +23,7 @@ fun <T> Iterable<T>?.toPGPPublicKeyRingCollection(): PGPPublicKeyRingCollection?
       PGPPublicKeyRingCollection(
         PGPainless.getInstance().readKey().parseKeysOrCertificates(armoredInputStream)
           .map { it.getPGPPublicKeyRing() }
-      )
+      ).sanitizeRevocationSignatures()
     }
   }
 }
@@ -35,7 +36,7 @@ fun <T> Iterable<T>?.toPGPSecretKeyRingCollection(): PGPSecretKeyRingCollection?
       PGPSecretKeyRingCollection(
         PGPainless.getInstance().readKey().parseKeys(armoredInputStream)
           .map { it.pgpSecretKeyRing }
-      )
+      ).sanitizeRevocationSignatures()
     }
   }
 }
