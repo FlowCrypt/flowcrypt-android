@@ -35,6 +35,7 @@ import org.pgpainless.key.protection.PasswordBasedSecretKeyRingProtector
 import org.pgpainless.key.protection.SecretKeyRingProtector
 import org.pgpainless.key.protection.passphrase_provider.SecretKeyPassphraseProvider
 import org.pgpainless.util.Passphrase
+import java.io.IOException
 import java.time.Instant
 import java.util.TreeMap
 import java.util.concurrent.TimeUnit
@@ -64,7 +65,7 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
           privateKey = KeyStoreCryptoManager.decryptSuspend(it.privateKeyAsString).toByteArray(),
           storedPassphrase = KeyStoreCryptoManager.decryptSuspend(it.storedPassphrase)
         )
-      })
+      }.filter { it.hasSecretKeyMaterial() })
     }
   }
 
@@ -90,13 +91,17 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
   }
 
   override fun getRawKeys(): List<KeyEntity> {
-    return keysLiveData.value?.filter { it.hasSecretKeyMaterial() } ?: emptyList()
+    return keysLiveData.value ?: emptyList()
   }
 
-  private fun KeyEntity.hasSecretKeyMaterial(): Boolean = runCatching {
+  private fun KeyEntity.hasSecretKeyMaterial(): Boolean = try {
     PgpKey.parseKeysRaw(privateKeyAsString).pgpSecretKeyRingCollection.keyRings.asSequence()
       .any { it.hasSecretKeyMaterial() }
-  }.getOrDefault(false)
+  } catch (e: IOException) {
+    false
+  } catch (e: PGPException) {
+    false
+  }
 
   override fun getPGPSecretKeyRings(): List<PGPSecretKeyRing> {
     /*

@@ -14,6 +14,7 @@ import com.flowcrypt.email.security.model.Algo
 import com.flowcrypt.email.security.model.KeyId
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import com.flowcrypt.email.util.TestUtil
+import kotlinx.coroutines.runBlocking
 import org.bouncycastle.bcpg.S2K
 import org.bouncycastle.bcpg.SecretKeyPacket
 import org.bouncycastle.bcpg.SecretSubkeyPacket
@@ -185,9 +186,33 @@ class PgpKeyTest {
     assertThrows(PGPException::class.java) {
       dummyRing.toPgpKeyRingDetails()
     }
-    assertThrows(PGPException::class.java) {
-      PgpKey.parseKeys(source = dummyRing.armor()).pgpKeyDetailsList
-    }
+    assertTrue(PgpKey.parseKeys(source = dummyRing.armor()).pgpKeyDetailsList.isEmpty())
+  }
+
+  @Test
+  fun testParseKeysSkipsDummyOnlySecretKeyRingAndKeepsValidKeys() {
+    val original = requireNotNull(
+      loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
+    )
+    val dummyRing = makeAllDummySecretKeyRing(original)
+    val validKey = TestUtil.readResourceAsString(
+      "pgp/keys/default@flowcrypt.test_fisrtKey_prv_default.asc"
+    )
+
+    val parsed = PgpKey.parseKeys(source = dummyRing.armor() + "\n" + validKey).pgpKeyDetailsList
+
+    assertEquals(1, parsed.size)
+    assertTrue(parsed.single().isPrivate)
+  }
+
+  @Test
+  fun testParsePrivateKeysSkipsDummyOnlySecretKeyRing() = runBlocking {
+    val original = requireNotNull(
+      loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
+    )
+    val dummyRing = makeAllDummySecretKeyRing(original)
+
+    assertTrue(PgpKey.parsePrivateKeys(dummyRing.armor()).isEmpty())
   }
 
   @Test

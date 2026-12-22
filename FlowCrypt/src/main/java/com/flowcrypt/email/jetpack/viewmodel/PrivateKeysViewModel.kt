@@ -239,8 +239,9 @@ class PrivateKeysViewModel(application: Application) : AccountViewModel(applicat
           if (existingKeyEntity != null) {
             val decryptedPrivateKey =
               KeyStoreCryptoManager.decryptSuspend(String(existingKeyEntity.privateKey))
-            val existingPgpKeyDetails =
+            val existingPgpKeyDetails = runCatching {
               PgpKey.parseKeys(decryptedPrivateKey).pgpKeyDetailsList.firstOrNull()
+            }.getOrNull()
 
             if (existingPgpKeyDetails?.isNewerThan(pgpKeyRingDetails) == true) {
               continue
