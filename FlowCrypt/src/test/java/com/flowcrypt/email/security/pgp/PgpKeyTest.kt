@@ -7,12 +7,19 @@ package com.flowcrypt.email.security.pgp
 
 import com.flowcrypt.email.BuildConfig
 import com.flowcrypt.email.FlowCryptApplication
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.armor
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasSecretKeyMaterial
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.toPgpKeyRingDetails
 import com.flowcrypt.email.security.model.Algo
 import com.flowcrypt.email.security.model.KeyId
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import com.flowcrypt.email.util.TestUtil
+import org.bouncycastle.bcpg.S2K
+import org.bouncycastle.bcpg.SecretKeyPacket
+import org.bouncycastle.bcpg.SecretSubkeyPacket
 import org.bouncycastle.openpgp.PGPException
 import org.bouncycastle.openpgp.PGPPublicKeyRing
+import org.bouncycastle.openpgp.PGPSecretKey
 import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +48,24 @@ class PgpKeyTest {
     private fun loadPublicKey(keyFile: String): PGPPublicKeyRing? {
       return PGPainless.getInstance().readKey()
         .parseCertificate((TestUtil.readResourceAsString("pgp/keys/$keyFile"))).pgpPublicKeyRing
+    }
+
+    private fun makeAllDummySecretKeyRing(original: PGPSecretKeyRing): PGPSecretKeyRing {
+      val dummyS2K = S2K.gnuDummyS2K(S2K.GNUDummyParams.noPrivateKey())
+      val keys = mutableListOf<PGPSecretKey>()
+      val iterator = original.secretKeys
+      while (iterator.hasNext()) {
+        val secretKey = iterator.next()
+        val publicKey = secretKey.publicKey
+        val publicKeyPacket = publicKey.publicKeyPacket
+        val secretKeyPacket = if (secretKey.isMasterKey) {
+          SecretKeyPacket(publicKeyPacket, 0, 255, dummyS2K, null, null)
+        } else {
+          SecretSubkeyPacket(publicKeyPacket, 0, 255, dummyS2K, null, null)
+        }
+        keys.add(PGPSecretKey(secretKeyPacket, publicKey))
+      }
+      return PGPSecretKeyRing(keys)
     }
   }
 
@@ -147,6 +172,35 @@ class PgpKeyTest {
     val passphrase = Passphrase.fromPassword("password12345678")
     val decryptedSecretKeyRing = PgpKey.decryptKey(requireNotNull(secretKeyRing), passphrase)
     assertEquals(expectedFingerprint, OpenPgpV4Fingerprint(decryptedSecretKeyRing.publicKey))
+  }
+
+  @Test
+  fun testRejectsSecretKeyRingWithOnlyDummySecretPackets() {
+    val original = requireNotNull(
+      loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
+    )
+    val dummyRing = makeAllDummySecretKeyRing(original)
+
+    assertFalse(dummyRing.hasSecretKeyMaterial())
+    assertThrows(PGPException::class.java) {
+      dummyRing.toPgpKeyRingDetails()
+    }
+    assertThrows(PGPException::class.java) {
+      PgpKey.parseKeys(source = dummyRing.armor()).pgpKeyDetailsList
+    }
+  }
+
+  @Test
+  fun testAcceptsSecretKeyRingWithRealSubkeyAndDummyPrimary() {
+    val secretKeyRing = requireNotNull(
+      loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
+    )
+
+    assertTrue(secretKeyRing.hasSecretKeyMaterial())
+    val details = secretKeyRing.toPgpKeyRingDetails()
+    assertTrue(details.isPrivate)
+    assertTrue(details.isFullyEncrypted)
+    assertFalse(details.isFullyDecrypted)
   }
 
   @Test

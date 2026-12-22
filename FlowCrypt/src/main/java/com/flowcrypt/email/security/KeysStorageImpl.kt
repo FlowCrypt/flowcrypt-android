@@ -15,6 +15,7 @@ import com.flowcrypt.email.database.FlowCryptRoomDatabase
 import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.KeyEntity
 import com.flowcrypt.email.extensions.kotlin.asInternetAddresses
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasSecretKeyMaterial
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.toPgpKeyRingDetails
 import com.flowcrypt.email.extensions.org.pgpainless.key.info.usableForEncryption
 import com.flowcrypt.email.model.KeysStorage
@@ -73,7 +74,9 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
         keyEntity.privateKeyAsString
       }
       val pgpKeyRingCollection = PgpKey.parseKeysRaw(combinedSource)
-      val keys = pgpKeyRingCollection.pgpSecretKeyRingCollection.keyRings.asSequence().toList()
+      val keys = pgpKeyRingCollection.pgpSecretKeyRingCollection.keyRings.asSequence()
+        .filter { it.hasSecretKeyMaterial() }
+        .toList()
       emit(keys)
     }
   }
@@ -87,8 +90,13 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
   }
 
   override fun getRawKeys(): List<KeyEntity> {
-    return keysLiveData.value ?: emptyList()
+    return keysLiveData.value?.filter { it.hasSecretKeyMaterial() } ?: emptyList()
   }
+
+  private fun KeyEntity.hasSecretKeyMaterial(): Boolean = runCatching {
+    PgpKey.parseKeysRaw(privateKeyAsString).pgpSecretKeyRingCollection.keyRings.asSequence()
+      .any { it.hasSecretKeyMaterial() }
+  }.getOrDefault(false)
 
   override fun getPGPSecretKeyRings(): List<PGPSecretKeyRing> {
     /*

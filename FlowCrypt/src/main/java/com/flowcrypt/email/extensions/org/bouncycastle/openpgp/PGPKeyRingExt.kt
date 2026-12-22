@@ -13,6 +13,7 @@ import com.flowcrypt.email.security.model.Algo
 import com.flowcrypt.email.security.model.KeyId
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.bcpg.S2K
 import org.bouncycastle.openpgp.PGPException
 import org.bouncycastle.openpgp.PGPKeyRing
 import org.bouncycastle.openpgp.PGPSecretKeyRing
@@ -47,6 +48,10 @@ fun PGPKeyRing.toPgpKeyRingDetails(hideArmorMeta: Boolean = false): PgpKeyRingDe
     if (!sigHashAlgoPolicy.isAcceptable(HashAlgorithm.SHA1)) {
       throw PGPException("Unsupported signature(HashAlgorithm = SHA1)")
     }
+  }
+
+  if (this is PGPSecretKeyRing && !hasSecretKeyMaterial()) {
+    throw PGPException("The key has no secret key material")
   }
 
   val keyRingInfo = KeyRingInfo(this)
@@ -113,6 +118,17 @@ internal fun requireAcceptableUserIdCount(userIds: Iterator<String>) {
   if (count > MAX_USER_IDS_PER_KEY) {
     throw PGPException("Too many user IDs")
   }
+}
+
+fun PGPSecretKeyRing.hasSecretKeyMaterial(): Boolean {
+  val iterator = secretKeys
+  while (iterator.hasNext()) {
+    val secretKey = iterator.next()
+    if (!secretKey.isPrivateKeyEmpty && secretKey.s2K?.type != S2K.GNU_DUMMY_S2K) {
+      return true
+    }
+  }
+  return false
 }
 
 @Throws(IOException::class)
