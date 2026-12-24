@@ -118,7 +118,7 @@ abstract class BaseReplyOmitsDecryptedContentGmailFlow : BaseComposeGmailFlow() 
     return response.setBody(message.toString())
   }
 
-  private fun collectTextParts(part: Part): String = when {
+  protected fun collectTextParts(part: Part): String = when {
     part.isMimeType("text/*") -> part.content as String
     part.isMimeType("multipart/*") -> {
       val multipart = part.content as Multipart
