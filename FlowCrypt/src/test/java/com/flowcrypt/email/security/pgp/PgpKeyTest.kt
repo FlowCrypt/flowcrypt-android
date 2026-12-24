@@ -254,6 +254,24 @@ class PgpKeyTest {
     assertFalse(details.isFullyDecrypted)
   }
 
+  @Test
+  fun testParseKeysFromEmailBackupReturnsOnlyProtectedPrivateKeys() = runBlocking {
+    val passphrase = "some strong pass phrase"
+    val protectedKey = PgpKey.create(email = "user@flowcrypt.test", passphrase = passphrase)
+    val unprotectedKey = PgpKey.decryptKey(
+      PgpKey.create(email = "user@flowcrypt.test", passphrase = passphrase),
+      Passphrase.fromPassword(passphrase)
+    )
+    val publicKey = protectedKey.toPgpKeyRingDetails().publicKey
+
+    assertEquals(
+      listOf(OpenPgpV4Fingerprint(protectedKey).toString()),
+      PgpKey.parseKeysFromEmailBackup(protectedKey.armor()).map { it.fingerprint }
+    )
+    assertTrue(PgpKey.parseKeysFromEmailBackup(unprotectedKey.armor()).isEmpty())
+    assertTrue(PgpKey.parseKeysFromEmailBackup(publicKey).isEmpty())
+  }
+
   @Suppress("DEPRECATION") //old keys can still use USAGE_CHECKSUM, so an attacker can use it too
   @Test
   fun testRejectsSecretKeyRingThatAnyPassphraseUnlocks() = runBlocking {

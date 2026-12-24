@@ -189,6 +189,13 @@ object PgpKey {
         .toList()
     }
 
+  /**
+   * Parse private keys from a backup that was found in the mailbox. Anyone can send such a message,
+   * so unprotected keys are skipped: a pass phrase can't prove that they belong to the user.
+   */
+  fun parseKeysFromEmailBackup(source: String): List<PgpKeyRingDetails> =
+    parseKeys(source = source).pgpKeyDetailsList.filter { it.isPrivate && !it.isFullyDecrypted }
+
   private fun encryptKey(key: PGPSecretKeyRing, passphrase: Passphrase): PGPSecretKeyRing {
     return PGPainless.modifyKeyRing(key)
       .changePassphraseFromOldPassphrase(Passphrase.emptyPassphrase())

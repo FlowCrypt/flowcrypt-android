@@ -174,7 +174,7 @@ class BackupsViewModel(application: Application) : AccountViewModel(application)
               continue
             }
 
-            keyDetailsList.addAll(PgpKey.parseKeys(source = backup).pgpKeyDetailsList)
+            keyDetailsList.addAll(PgpKey.parseKeysFromEmailBackup(backup))
           }
         } catch (e: Exception) {
           e.printStackTrace()

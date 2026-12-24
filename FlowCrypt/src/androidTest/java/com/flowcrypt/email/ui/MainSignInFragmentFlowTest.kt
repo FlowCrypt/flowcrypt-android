@@ -136,7 +136,7 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
                   }.toString()
                 )
 
-              q.startsWith("from:${EMAIL_TWO_BACKUPS}") -> MockResponse()
+              q.startsWith("from:${EMAIL_SEVERAL_BACKUPS}") -> MockResponse()
                 .setResponseCode(HttpURLConnection.HTTP_OK)
                 .setBody(
                   ListMessagesResponse().apply {
@@ -431,8 +431,8 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
    * and must not use the key of the attacker in any way.
    */
   @Test
-  fun testRestoreOnlyValidKeyWhenMailboxHasInvalidBackup() {
-    setupAndClickSignInButton(genMockGoogleSignInAccountJson(EMAIL_TWO_BACKUPS))
+  fun testRestoreOnlyValidKeyWhenMailboxHasInvalidBackups() {
+    setupAndClickSignInButton(genMockGoogleSignInAccountJson(EMAIL_SEVERAL_BACKUPS))
 
     waitUntilViewMatches(R.id.textViewKeysDetails, isDisplayed())
     onView(withId(R.id.textViewSubTitle))
@@ -455,11 +455,11 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
 
     val keysDao = roomDatabase.keysDao()
     waitUntil(TimeUnit.SECONDS.toMillis(20)) {
-      keysDao.getAllKeysByAccount(EMAIL_TWO_BACKUPS).isNotEmpty()
+      keysDao.getAllKeysByAccount(EMAIL_SEVERAL_BACKUPS).isNotEmpty()
     }
     assertEquals(
       listOf(VALID_KEY.fingerprint),
-      keysDao.getAllKeysByAccount(EMAIL_TWO_BACKUPS).map { it.fingerprint }
+      keysDao.getAllKeysByAccount(EMAIL_SEVERAL_BACKUPS).map { it.fingerprint }
     )
     assertEquals(
       setOf(VALID_KEY.fingerprint),
@@ -653,7 +653,7 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
         )
       }
 
-      EMAIL_GMAIL, EMAIL_GOOGLEMAIL, EMAIL_TWO_BACKUPS -> return successMockResponseForClientConfiguration(
+      EMAIL_GMAIL, EMAIL_GOOGLEMAIL, EMAIL_SEVERAL_BACKUPS -> return successMockResponseForClientConfiguration(
         gson = gson,
         clientConfiguration = ClientConfiguration()
       )
@@ -704,7 +704,7 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
 
     private const val EMAIL_GMAIL = "gmail@gmail.com"
     private const val EMAIL_GOOGLEMAIL = "googlemail@googlemail.com"
-    private const val EMAIL_TWO_BACKUPS = "two_backups@gmail.com"
+    private const val EMAIL_SEVERAL_BACKUPS = "several_backups@gmail.com"
 
     private val VALID_KEY = PrivateKeysManager.getPgpKeyDetailsFromAssets(
       "pgp/default@flowcrypt.test_fisrtKey_prv_strong.asc"
@@ -714,6 +714,9 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
         PrivateKeysManager.getPgpKeyDetailsFromAssets(
           "pgp/default@flowcrypt.test_secondKey_prv_strong.asc"
         )
+      ),
+      "unprotected_backup" to TestGeneralUtil.readFileFromAssetsAsString(
+        "pgp/unprotected@flowcrypt.test_prv.asc"
       ),
       "valid_backup" to requireNotNull(VALID_KEY.privateKey)
     )
