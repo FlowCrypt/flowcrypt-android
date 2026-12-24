@@ -668,4 +668,5 @@
     <string name="not_sent_encrypted_for_invalid_key">Not sent: may be encrypted for a removed key</string>
     <string name="open_message">Open message</string>
     <string name="warning_message_encrypted_for_invalid_key">This message was not sent. It was encrypted before the app removed a key that may not be yours, so the owner of that key might be able to read it. Open the message, copy the text you need, and create a new message.</string>
+    <string name="fingerprint_of_key">Fingerprint: %1$s</string>
 </resources>

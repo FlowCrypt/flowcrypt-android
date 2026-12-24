@@ -659,4 +659,5 @@
     <string name="not_sent_encrypted_for_invalid_key">Не отправлено: может быть зашифровано для удалённого ключа</string>
     <string name="open_message">Открыть сообщение</string>
     <string name="warning_message_encrypted_for_invalid_key">Это сообщение не отправлено. Оно было зашифровано до того, как приложение удалило ключ, который может быть не вашим, поэтому владелец этого ключа мог бы его прочитать. Откройте сообщение, скопируйте нужный текст и создайте новое сообщение.</string>
+    <string name="fingerprint_of_key">Отпечаток: %1$s</string>
 </resources>

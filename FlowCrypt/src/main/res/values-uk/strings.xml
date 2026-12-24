@@ -660,4 +660,5 @@
     <string name="not_sent_encrypted_for_invalid_key">Не надіслано: може бути зашифроване для видаленого ключа</string>
     <string name="open_message">Відкрити повідомлення</string>
     <string name="warning_message_encrypted_for_invalid_key">Це повідомлення не надіслано. Воно було зашифроване до того, як застосунок видалив ключ, який може бути не вашим, тому власник цього ключа міг би його прочитати. Відкрийте повідомлення, скопіюйте потрібний текст і створіть нове повідомлення.</string>
+    <string name="fingerprint_of_key">Відбиток: %1$s</string>
 </resources>
