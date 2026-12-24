@@ -8,4 +8,8 @@
     <external-files-path
         name="shared"
         path="shared/" />
+    <!-- path for previewing attachments of the message that is being composed -->
+    <cache-path
+        name="draft"
+        path="draft/" />
 </paths>

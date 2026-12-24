@@ -68,7 +68,6 @@ class RFC6068Parser {
       val body = getFirstParameterValue(params, BODY)
 
       return ExtraActionInfo(
-        atts = emptyList(),
         initializationData = InitializationData(
           subject = subject,
           body = body,

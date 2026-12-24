@@ -654,4 +654,5 @@
         <item quantity="few">Чорновики(%1$d)</item>
         <item quantity="many">Чорновики(%1$d)</item>
     </plurals>
+    <string name="loading_attachments_please_wait">Завантаження вкладень, будь ласка, зачекайте</string>
 </resources>

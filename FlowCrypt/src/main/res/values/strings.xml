@@ -662,4 +662,5 @@
         <item quantity="one">Draft</item>
         <item quantity="other">Drafts(%1$d)</item>
     </plurals>
+    <string name="loading_attachments_please_wait">Loading attachments, please wait</string>
 </resources>
