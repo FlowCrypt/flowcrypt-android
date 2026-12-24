@@ -33,6 +33,7 @@ import com.flowcrypt.email.matchers.CustomMatchers.Companion.withViewBackgroundT
 import com.flowcrypt.email.matchers.TextViewDrawableMatcher
 import com.flowcrypt.email.util.DateTimeUtil
 import com.flowcrypt.email.util.GeneralUtil
+import org.bouncycastle.bcpg.KeyIdentifier
 import org.hamcrest.Matchers.allOf
 import org.pgpainless.algorithm.PublicKeyAlgorithm
 import org.pgpainless.key.OpenPgpFingerprint
@@ -166,6 +167,8 @@ abstract class BasePublicKeyDetailsTest : BaseTest(), AddAccountToDatabaseRuleIn
       val algoWithBits = algorithm.name + (bitStrength?.let { "/$it" } ?: "")
 
       val expirationDate = subKey.getExpirationDate()
+      val isRevoked =
+        keyRingInfo.getSubkeyRevocationSignature(KeyIdentifier(subKey.keyID)) != null
       val expirationText = if (expirationDate == null) {
         getResString(R.string.expires, getResString(R.string.never))
       } else {
@@ -235,12 +238,12 @@ abstract class BasePublicKeyDetailsTest : BaseTest(), AddAccountToDatabaseRuleIn
                 hasDescendant(
                   allOf(
                     withId(R.id.textViewStatusValue),
-                    withText(subKey.getStatusText(getTargetContext())),
+                    withText(subKey.getStatusText(getTargetContext(), isRevoked)),
                     withViewBackgroundTint(
-                      requireNotNull(subKey.getStatusColorStateList(getTargetContext()))
+                      requireNotNull(subKey.getStatusColorStateList(getTargetContext(), isRevoked))
                     ),
                     withTextViewDrawable(
-                      resourceId = subKey.getStatusIconResId(),
+                      resourceId = subKey.getStatusIconResId(isRevoked),
                       drawablePosition = TextViewDrawableMatcher.DrawablePosition.LEFT
                     )
                   )

@@ -22,7 +22,7 @@ import org.pgpainless.key.info.KeyRingInfo
  */
 val KeyRingInfo.usableForEncryption: Boolean
   get() {
-    return !primaryKey.pgpPublicKey.hasRevocation()
+    return !isRevoked
         && !isExpired
         && isUsableForEncryption
         && primaryUserId?.isNotEmpty() == true
@@ -30,7 +30,7 @@ val KeyRingInfo.usableForEncryption: Boolean
 
 val KeyRingInfo.usableForSigning: Boolean
   get() {
-    return !primaryKey.pgpPublicKey.hasRevocation()
+    return !isRevoked
         && !isExpired
         && isSigningCapable
         && primaryUserId?.isNotEmpty() == true
@@ -53,7 +53,7 @@ val KeyRingInfo.isPartiallyEncrypted: Boolean
 
 val KeyRingInfo.isRevoked: Boolean
   get() {
-    return primaryKey.pgpPublicKey.hasRevocation()
+    return !revocationState.isNotRevoked()
   }
 
 fun KeyRingInfo.getPrimaryKey(): PGPPublicKey? {
@@ -118,7 +118,7 @@ fun KeyRingInfo.getStatusIcon(): Int {
 
 fun KeyRingInfo.getStatusText(context: Context): String {
   return when {
-    primaryKey.pgpPublicKey.hasRevocation() -> context.getString(R.string.revoked)
+    isRevoked -> context.getString(R.string.revoked)
     isExpired -> context.getString(R.string.expired)
     isPartiallyEncrypted -> context.getString(R.string.not_valid)
     else -> context.getString(R.string.valid)

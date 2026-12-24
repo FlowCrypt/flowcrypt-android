@@ -148,6 +148,7 @@ object PgpKey {
     throwExceptionIfUnknownSource: Boolean = true
   ): PGPKeyRingCollection {
     return PGPKeyRingCollection(source, throwExceptionIfUnknownSource)
+      .sanitizeRevocationSignatures()
   }
 
   fun decryptKey(key: PGPSecretKeyRing, passphrase: Passphrase): PGPSecretKeyRing {
