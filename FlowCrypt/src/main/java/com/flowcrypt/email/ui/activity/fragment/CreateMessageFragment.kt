@@ -324,8 +324,10 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
           args.messageType in arrayOf(
             MessageType.REPLY,
             MessageType.REPLY_ALL
-          )
+          ) && args.serviceInfo?.systemMsg == null
         },
+        isQuoteFromEncryptedMessage =
+          args.incomingMessageInfo?.encryptionType == MessageEncryptionType.ENCRYPTED,
         draftThreadId = if (args.incomingMessageInfo?.msgEntity?.isDraft == true) {
           args.incomingMessageInfo?.msgEntity?.threadId
         } else null
