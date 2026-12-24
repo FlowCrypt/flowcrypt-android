@@ -230,7 +230,8 @@ abstract class MessageDao : BaseDao<MessageEntity> {
       MessageState.ERROR_SENDING_FAILED.value,
       MessageState.ERROR_PRIVATE_KEY_NOT_FOUND.value,
       MessageState.ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER.value,
-      MessageState.ERROR_PASSWORD_PROTECTED.value
+      MessageState.ERROR_PASSWORD_PROTECTED.value,
+      MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY.value
     )
   ): Int
 
@@ -343,6 +344,15 @@ abstract class MessageDao : BaseDao<MessageEntity> {
   ): Int
 
   /**
+   * Change the state of a message only if it is still [expectedState]. The check and the change are
+   * one operation, so a state that was set in the meantime can't be overwritten.
+   *
+   * @return the number of changed rows.
+   */
+  @Query("UPDATE messages SET state = :newState WHERE _id = :id AND state = :expectedState")
+  abstract suspend fun changeStateIfUnchanged(id: Long, expectedState: Int, newState: Int): Int
+
+  /**
    * Add the messages which have a current state equal [MessageState.SENDING] to the sending queue again.
    *
    * @param account   The account that the message linked
@@ -355,6 +365,27 @@ abstract class MessageDao : BaseDao<MessageEntity> {
     account: String?,
     label: String = JavaEmailConstants.FOLDER_OUTBOX,
     oldValue: Int = MessageState.SENDING.value
+  ): Int
+
+  /**
+   * Block all encrypted outgoing messages that are not sent yet. Their content is already encrypted,
+   * so it doesn't depend on the current keys. It covers all accounts, because public keys are shared
+   * between them.
+   */
+  @Query(
+    "UPDATE messages SET state = :newState " +
+        "WHERE folder = :label AND (is_encrypted IS NULL OR is_encrypted != 0) " +
+        "AND (state IS NULL OR state NOT IN (:statesOfSentMessages))"
+  )
+  abstract suspend fun blockUnsentEncryptedMessages(
+    label: String = JavaEmailConstants.FOLDER_OUTBOX,
+    newState: Int = MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY.value,
+    statesOfSentMessages: Collection<Int> = listOf(
+      MessageState.SENT.value,
+      MessageState.SENT_WITHOUT_LOCAL_COPY.value,
+      MessageState.QUEUED_MAKE_COPY_IN_SENT_FOLDER.value,
+      MessageState.ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER.value
+    )
   ): Int
 
   @Query("SELECT uid, flags FROM messages WHERE account = :account AND folder = :label")

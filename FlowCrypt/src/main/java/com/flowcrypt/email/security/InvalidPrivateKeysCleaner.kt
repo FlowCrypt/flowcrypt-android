@@ -26,11 +26,14 @@ import java.security.GeneralSecurityException
  * (see [hasValidSecretKeyMaterial]). Its public key was also saved for every address from
  * the user IDs of that key, so the app could use it to encrypt outgoing messages.
  *
- * This class removes such private keys with their public keys and notifies the user.
+ * This class removes such private keys with their public keys, blocks outgoing messages that could
+ * be encrypted for them, and notifies the user.
  */
 object InvalidPrivateKeysCleaner {
   /**
    * When this method returns, the database has no private keys that are known to be invalid.
+   * Call it before encrypting or sending a message, because the work that runs when the app starts
+   * may not be finished yet.
    */
   suspend fun clean(context: Context) = withContext(Dispatchers.IO) {
     val keysDao = FlowCryptRoomDatabase.getDatabase(context).keysDao()
@@ -60,6 +63,7 @@ object InvalidPrivateKeysCleaner {
       val removedKeys = invalidKeys.filter {
         roomDatabase.keysDao().deleteIfUnchanged(requireNotNull(it.id), it.privateKey) > 0
       }
+      if (removedKeys.isEmpty()) return@withTransaction removedKeys
 
       //another account can have a valid private key with the same fingerprint
       val remainingFingerprints =
@@ -67,6 +71,7 @@ object InvalidPrivateKeysCleaner {
       roomDatabase.pubKeyDao().deleteByFingerprints(
         removedKeys.map { it.fingerprint }.toSet() - remainingFingerprints
       )
+      roomDatabase.msgDao().blockUnsentEncryptedMessages()
 
       removedKeys
     }

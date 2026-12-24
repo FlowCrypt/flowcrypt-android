@@ -23,6 +23,7 @@ import com.flowcrypt.email.database.MessageState
 import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.AttachmentEntity
 import com.flowcrypt.email.extensions.kotlin.toHex
+import com.flowcrypt.email.security.InvalidPrivateKeysCleaner
 import com.flowcrypt.email.util.FileAndDirectoryUtils
 import com.flowcrypt.email.util.GeneralUtil
 import com.flowcrypt.email.util.LogsUtil
@@ -59,6 +60,8 @@ class DownloadForwardedAttachmentsWorker(context: Context, params: WorkerParamet
       }
 
       try {
+        InvalidPrivateKeysCleaner.clean(applicationContext)
+
         if (!attachmentsCacheDir.exists()) {
           if (!attachmentsCacheDir.mkdirs()) {
             throw IllegalStateException(

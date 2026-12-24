@@ -34,6 +34,7 @@ import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.AttachmentEntity
 import com.flowcrypt.email.database.entity.MessageEntity
 import com.flowcrypt.email.jetpack.workmanager.base.BaseMsgWorker
+import com.flowcrypt.email.security.InvalidPrivateKeysCleaner
 import com.flowcrypt.email.ui.notifications.NotificationChannelManager
 import com.flowcrypt.email.util.FileAndDirectoryUtils
 import com.flowcrypt.email.util.GeneralUtil
@@ -84,6 +85,8 @@ class MessagesSenderWorker(context: Context, params: WorkerParameters) :
       OutgoingMessagesManager.checkAndCleanCache(applicationContext)
 
       try {
+        InvalidPrivateKeysCleaner.clean(applicationContext)
+
         val account = roomDatabase.accountDao().getActiveAccountSuspend()?.withDecryptedInfo()
           ?: return@withContext Result.success()
 

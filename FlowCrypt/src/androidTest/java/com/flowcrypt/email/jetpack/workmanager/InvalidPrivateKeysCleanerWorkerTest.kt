@@ -12,8 +12,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
+import com.flowcrypt.email.api.email.JavaEmailConstants
 import com.flowcrypt.email.database.FlowCryptRoomDatabase
+import com.flowcrypt.email.database.MessageState
 import com.flowcrypt.email.database.entity.KeyEntity
+import com.flowcrypt.email.database.entity.MessageEntity
 import com.flowcrypt.email.database.entity.RecipientEntity
 import com.flowcrypt.email.rules.AddAccountToDatabaseRule
 import com.flowcrypt.email.rules.AddPrivateKeyToDatabaseRule
@@ -122,6 +125,79 @@ class InvalidPrivateKeysCleanerWorkerTest {
       roomDatabase.pubKeyDao().getPublicKeysByRecipient(recipient).map { it.fingerprint }
     )
   }
+
+  @Test
+  fun testBlockOnlyUnsentEncryptedMessages() = runBlocking {
+    InvalidPrivateKeysGenerator.saveStubToDatabase(addAccountToDatabaseRule.account, foreignKey)
+    val unsentStates = listOf(
+      MessageState.NEW,
+      MessageState.QUEUED,
+      MessageState.SENDING,
+      MessageState.NEW_FORWARDED,
+      MessageState.NEW_PASSWORD_PROTECTED,
+      MessageState.AUTH_FAILURE,
+      MessageState.ERROR_SENDING_FAILED,
+      MessageState.ERROR_PASSWORD_PROTECTED
+    )
+    val sentStates = listOf(
+      MessageState.SENT,
+      MessageState.SENT_WITHOUT_LOCAL_COPY,
+      MessageState.QUEUED_MAKE_COPY_IN_SENT_FOLDER,
+      MessageState.ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER
+    )
+    val unsentIds = unsentStates.map { addOutgoingMessage(it) }
+    val sentIds = sentStates.map { addOutgoingMessage(it) }
+    val plainMessageId = addOutgoingMessage(MessageState.QUEUED, isEncrypted = false)
+
+    runWorker()
+
+    assertEquals(
+      unsentStates.map { MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY },
+      unsentIds.map { getMessageState(it) }
+    )
+    assertEquals(sentStates, sentIds.map { getMessageState(it) })
+    assertEquals(MessageState.QUEUED, getMessageState(plainMessageId))
+  }
+
+  /**
+   * [MessagesSenderWorker] can start before [InvalidPrivateKeysCleanerWorker].
+   */
+  @Test
+  fun testSenderDoesNotSendMessageEncryptedForInvalidKey() = runBlocking {
+    InvalidPrivateKeysGenerator.saveStubToDatabase(addAccountToDatabaseRule.account, foreignKey)
+    val id = addOutgoingMessage(MessageState.QUEUED)
+
+    val worker = TestListenableWorkerBuilder<MessagesSenderWorker>(context).build()
+
+    assertEquals(ListenableWorker.Result.success(), worker.doWork())
+    assertEquals(MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY, getMessageState(id))
+    assertEquals(listOf(validKey.fingerprint), getFingerprintsOfPrivateKeys())
+  }
+
+  @Test
+  fun testDoNotBlockMessagesWhenAllKeysAreValid() = runBlocking {
+    val id = addOutgoingMessage(MessageState.QUEUED)
+
+    runWorker()
+
+    assertEquals(MessageState.QUEUED, getMessageState(id))
+  }
+
+  private suspend fun addOutgoingMessage(state: MessageState, isEncrypted: Boolean = true): Long {
+    val account = addAccountToDatabaseRule.account
+    return roomDatabase.msgDao().insertSuspend(
+      MessageEntity(
+        account = account.email,
+        accountType = account.accountType,
+        folder = JavaEmailConstants.FOLDER_OUTBOX,
+        uid = roomDatabase.msgDao().getAllOutboxMessages().size + 1L,
+        state = state.value,
+        isEncrypted = isEncrypted
+      )
+    )
+  }
+
+  private suspend fun getMessageState(id: Long) = roomDatabase.msgDao().getMsgById(id)?.msgState
 
   private suspend fun runWorker() {
     val worker = TestListenableWorkerBuilder<InvalidPrivateKeysCleanerWorker>(context).build()

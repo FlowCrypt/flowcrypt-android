@@ -414,7 +414,8 @@ class MsgsPagedListAdapter(private val onMessageClickListener: OnMessageClickLis
         MessageState.ERROR_PRIVATE_KEY_NOT_FOUND,
         MessageState.ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER,
         MessageState.AUTH_FAILURE,
-        MessageState.ERROR_PASSWORD_PROTECTED -> {
+        MessageState.ERROR_PASSWORD_PROTECTED,
+        MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY -> {
           stateTextColor = ContextCompat.getColor(context, R.color.red)
 
           when (messageState) {
@@ -443,6 +444,9 @@ class MsgsPagedListAdapter(private val onMessageClickListener: OnMessageClickLis
 
             MessageState.ERROR_PASSWORD_PROTECTED ->
               state = context.getString(R.string.can_not_send_password_protected)
+
+            MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY ->
+              state = context.getString(R.string.not_sent_encrypted_for_invalid_key)
           }
         }
 

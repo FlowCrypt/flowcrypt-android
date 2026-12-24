@@ -23,6 +23,7 @@ import com.flowcrypt.email.database.entity.AttachmentEntity
 import com.flowcrypt.email.database.entity.MessageEntity
 import com.flowcrypt.email.extensions.jakarta.mail.internet.getFromAddress
 import com.flowcrypt.email.jetpack.workmanager.base.BaseMsgWorker
+import com.flowcrypt.email.security.InvalidPrivateKeysCleaner
 import com.flowcrypt.email.security.KeyStoreCryptoManager
 import com.flowcrypt.email.security.KeysStorageImpl
 import com.flowcrypt.email.security.pgp.PgpDecryptAndOrVerify
@@ -71,6 +72,8 @@ class HandlePasswordProtectedMsgWorker(context: Context, params: WorkerParameter
     }
 
     try {
+      InvalidPrivateKeysCleaner.clean(applicationContext)
+
       val account = roomDatabase.accountDao().getActiveAccountSuspend()?.withDecryptedInfo()
         ?: return@withContext Result.success()
 
