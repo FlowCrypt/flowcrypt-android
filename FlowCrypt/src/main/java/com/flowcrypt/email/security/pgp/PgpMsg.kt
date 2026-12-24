@@ -1534,6 +1534,12 @@ object PgpMsg {
         )
       }
 
+      MsgBlock.Type.DECRYPT_ERROR -> {
+        // The content can be text decrypted without an integrity check, and such a block isn't
+        // reported as encrypted. So don't add it to the text that is used for quoting.
+        action.invoke(fmtMsgContentBlockAsHtml(content, FrameColor.PLAIN), null)
+      }
+
       else -> {
         action.invoke(
           fmtMsgContentBlockAsHtml(

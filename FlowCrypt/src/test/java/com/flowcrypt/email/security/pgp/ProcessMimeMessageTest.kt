@@ -916,6 +916,44 @@ class ProcessMimeMessageTest {
     )
   }
 
+  @Test
+  fun testContentOfDecryptErrorInsideAlternativeIsNotAddedToText() {
+    val messageForAnotherKey = PgpEncryptAndOrSign.encryptAndOrSignMsg(
+      msg = ENCRYPTED_TEXT,
+      pubKeys = listOf(generateSigningKey().toCertificate().toAsciiArmoredString())
+    ).trim()
+    val source = listOf(
+      "From: $SIGNER_USER_ID",
+      "To: default@flowcrypt.test",
+      "Subject: Decrypt error inside an alternative",
+      "MIME-Version: 1.0",
+      "Content-Type: multipart/alternative; boundary=\"alternative\"",
+      "",
+      "--alternative",
+      "Content-Type: text/plain; charset=UTF-8",
+      "",
+      "Text before the encrypted block",
+      messageForAnotherKey,
+      "--alternative",
+      "Content-Type: text/html; charset=UTF-8",
+      "",
+      "<p>Html version</p>",
+      "--alternative--"
+    )
+
+    val result = PgpMsg.processMimeMessage(
+      MimeMessage(
+        Session.getInstance(Properties()),
+        source.joinToString("\n").toInputStream()
+      ),
+      verificationPublicKeys = PGPPublicKeyRingCollection(emptyList()),
+      secretKeys = SECRET_KEYS,
+      protector = protector
+    )
+
+    assertEquals("Text before the encrypted block", result.text)
+  }
+
   /**
    * The signature doesn't match the content on purpose: the sender controls the wrapper,
    * so it must not affect how the encrypted content inside is reported.
