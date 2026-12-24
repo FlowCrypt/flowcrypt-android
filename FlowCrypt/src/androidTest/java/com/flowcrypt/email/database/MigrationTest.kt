@@ -51,6 +51,7 @@ class MigrationTest {
     FlowCryptRoomDatabase.MIGRATION_43_44,
     FlowCryptRoomDatabase.MIGRATION_44_45,
     FlowCryptRoomDatabase.MIGRATION_45_46,
+    FlowCryptRoomDatabase.MIGRATION_46_47,
   )
 
   @get:Rule

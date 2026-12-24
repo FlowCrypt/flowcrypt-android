@@ -32,6 +32,7 @@ import com.flowcrypt.email.database.dao.LabelDao
 import com.flowcrypt.email.database.dao.MessageDao
 import com.flowcrypt.email.database.dao.PubKeyDao
 import com.flowcrypt.email.database.dao.RecipientDao
+import com.flowcrypt.email.database.dao.RemovedInvalidKeyDao
 import com.flowcrypt.email.database.entity.AccountAliasesEntity
 import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.AccountSettingsEntity
@@ -42,6 +43,7 @@ import com.flowcrypt.email.database.entity.LabelEntity
 import com.flowcrypt.email.database.entity.MessageEntity
 import com.flowcrypt.email.database.entity.PublicKeyEntity
 import com.flowcrypt.email.database.entity.RecipientEntity
+import com.flowcrypt.email.database.entity.RemovedInvalidKeyEntity
 import com.flowcrypt.email.extensions.android.content.fillWithDataFromCursor
 import com.flowcrypt.email.extensions.kotlin.toInputStream
 import com.flowcrypt.email.security.KeyStoreCryptoManager
@@ -73,6 +75,7 @@ import java.util.UUID
     MessageEntity::class,
     PublicKeyEntity::class,
     AccountSettingsEntity::class,
+    RemovedInvalidKeyEntity::class,
   ],
   version = FlowCryptRoomDatabase.DB_VERSION
 )
@@ -101,6 +104,8 @@ abstract class FlowCryptRoomDatabase : RoomDatabase() {
   abstract fun pubKeyDao(): PubKeyDao
   abstract fun accountSettingsDao(): AccountSettingsDao
 
+  abstract fun removedInvalidKeyDao(): RemovedInvalidKeyDao
+
   @WorkerThread
   fun forceDatabaseCreationIfNeeded() {
     super.openHelper.readableDatabase
@@ -108,7 +113,7 @@ abstract class FlowCryptRoomDatabase : RoomDatabase() {
 
   companion object {
     const val DB_NAME = "flowcrypt.db"
-    const val DB_VERSION = 46
+    const val DB_VERSION = 47
 
     private val MIGRATION_1_3 = object : FlowCryptMigration(1, 3) {
       override fun doMigration(database: SupportSQLiteDatabase) {
@@ -1725,6 +1730,27 @@ abstract class FlowCryptRoomDatabase : RoomDatabase() {
       }
     }
 
+    @VisibleForTesting
+    val MIGRATION_46_47 = object : FlowCryptMigration(46, 47) {
+      override fun doMigration(database: SupportSQLiteDatabase) {
+        //ref https://github.com/FlowCrypt/flowcrypt-android/issues/3399
+        database.execSQL(
+          "CREATE TABLE IF NOT EXISTS `removed_invalid_keys` (" +
+              "`_id` INTEGER PRIMARY KEY AUTOINCREMENT, " +
+              "`account` TEXT NOT NULL, " +
+              "`account_type` TEXT DEFAULT NULL, " +
+              "`fingerprint` TEXT NOT NULL, " +
+              "FOREIGN KEY(`account`, `account_type`) " +
+              "REFERENCES `accounts`(`email`, `account_type`) " +
+              "ON UPDATE NO ACTION ON DELETE CASCADE )"
+        )
+        database.execSQL(
+          "CREATE INDEX IF NOT EXISTS `account_account_type_in_removed_invalid_keys` " +
+              "ON `removed_invalid_keys` (`account`, `account_type`)"
+        )
+      }
+    }
+
     // Singleton prevents multiple instances of database opening at the same time.
     @Volatile
     private var INSTANCE: FlowCryptRoomDatabase? = null
@@ -1785,6 +1811,7 @@ abstract class FlowCryptRoomDatabase : RoomDatabase() {
           MIGRATION_43_44,
           MIGRATION_44_45,
           MIGRATION_45_46,
+          MIGRATION_46_47,
         ).build()
         INSTANCE = instance
         return instance

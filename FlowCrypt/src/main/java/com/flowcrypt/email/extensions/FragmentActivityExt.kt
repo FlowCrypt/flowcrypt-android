@@ -5,6 +5,7 @@
 
 package com.flowcrypt.email.extensions
 
+import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import androidx.navigation.NavController
 import androidx.navigation.fragment.NavHostFragment
@@ -33,7 +34,8 @@ fun FragmentActivity.showInfoDialog(
   isCancelable: Boolean = true,
   hasHtml: Boolean = false,
   useLinkify: Boolean = false,
-  useWebViewToRender: Boolean = false
+  useWebViewToRender: Boolean = false,
+  bundle: Bundle? = null
 ) {
   showInfoDialog(
     context = this,
@@ -46,7 +48,8 @@ fun FragmentActivity.showInfoDialog(
     isCancelable = isCancelable,
     hasHtml = hasHtml,
     useLinkify = useLinkify,
-    useWebViewToRender = useWebViewToRender
+    useWebViewToRender = useWebViewToRender,
+    bundle = bundle
   )
 }
 

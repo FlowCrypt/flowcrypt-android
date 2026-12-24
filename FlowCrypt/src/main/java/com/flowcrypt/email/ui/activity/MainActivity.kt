@@ -63,6 +63,7 @@ import com.flowcrypt.email.api.retrofit.response.base.Result
 import com.flowcrypt.email.database.FlowCryptRoomDatabase
 import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.LabelEntity
+import com.flowcrypt.email.database.entity.RemovedInvalidKeyEntity
 import com.flowcrypt.email.databinding.ActivityMainBinding
 import com.flowcrypt.email.extensions.android.content.getParcelableExtraViaExt
 import com.flowcrypt.email.extensions.decrementSafely
@@ -77,6 +78,7 @@ import com.flowcrypt.email.extensions.toast
 import com.flowcrypt.email.jetpack.viewmodel.LabelsViewModel
 import com.flowcrypt.email.jetpack.viewmodel.LauncherViewModel
 import com.flowcrypt.email.jetpack.viewmodel.RefreshPrivateKeysFromEkmViewModel
+import com.flowcrypt.email.jetpack.viewmodel.RemovedInvalidKeysViewModel
 import com.flowcrypt.email.jetpack.workmanager.ActionQueueWorker
 import com.flowcrypt.email.jetpack.workmanager.RefreshClientConfigurationWorker
 import com.flowcrypt.email.jetpack.workmanager.sync.BaseSyncWorker
@@ -84,6 +86,7 @@ import com.flowcrypt.email.jetpack.workmanager.sync.UpdateLabelsWorker
 import com.flowcrypt.email.service.IdleService
 import com.flowcrypt.email.ui.activity.fragment.MessagesListFragment
 import com.flowcrypt.email.ui.activity.fragment.dialog.FixNeedPassphraseIssueDialogFragment
+import com.flowcrypt.email.ui.activity.fragment.dialog.InfoDialogFragment
 import com.flowcrypt.email.ui.activity.fragment.preferences.NotificationsSettingsFragment
 import com.flowcrypt.email.ui.model.NavigationViewManager
 import com.flowcrypt.email.util.FlavorSettings
@@ -91,7 +94,10 @@ import com.flowcrypt.email.util.GeneralUtil
 import com.flowcrypt.email.util.SharedPreferencesHelper
 import com.flowcrypt.email.util.exception.CommonConnectionException
 import com.flowcrypt.email.util.exception.EmptyPassphraseException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * @author Denys Bondarenko
@@ -102,6 +108,7 @@ class MainActivity : BaseActivity<ActivityMainBinding>() {
   private val launcherViewModel: LauncherViewModel by viewModels()
   private val labelsViewModel: LabelsViewModel by viewModels()
   private val refreshPrivateKeysFromEkmViewModel: RefreshPrivateKeysFromEkmViewModel by viewModels()
+  private val removedInvalidKeysViewModel: RemovedInvalidKeysViewModel by viewModels()
 
   private var accountAuthenticatorResponse: AccountAuthenticatorResponse? = null
   private val resultBundle: Bundle? = null
@@ -174,6 +181,7 @@ class MainActivity : BaseActivity<ActivityMainBinding>() {
 
     subscribeToCollectRefreshPrivateKeysFromEkm()
     subscribeToFixNeedPassphraseIssueDialogFragment()
+    subscribeToRemovedInvalidKeys()
   }
 
   override fun onStart() {
@@ -592,6 +600,51 @@ class MainActivity : BaseActivity<ActivityMainBinding>() {
   }
 
   /**
+   * The warning is shown on the messages list and comes back until the user confirms it.
+   */
+  private fun subscribeToRemovedInvalidKeys() {
+    binding.fragmentContainerView.getFragment<Fragment>().childFragmentManager
+      .setFragmentResultListener(REQUEST_KEY_REMOVED_INVALID_KEYS, this) { _, bundle ->
+        bundle.getBundle(InfoDialogFragment.KEY_REQUEST_INCOMING_BUNDLE)
+          ?.getLongArray(KEY_REMOVED_INVALID_KEYS_IDS)
+          ?.let { removedInvalidKeysViewModel.confirm(it.toList()) }
+      }
+
+    lifecycleScope.launch {
+      repeatOnLifecycle(Lifecycle.State.STARTED) {
+        //repeatOnLifecycle uses Dispatchers.Main.immediate, so without this switch the dialog could
+        //be opened in the middle of another navigation
+        withContext(Dispatchers.Main) {
+          removedInvalidKeysViewModel.removedKeysFlow
+            .combine(navController.currentBackStackEntryFlow) { removedKeys, _ -> removedKeys }
+            .collect { showRemovedInvalidKeysDialogIfNeeded(it) }
+        }
+      }
+    }
+  }
+
+  private fun showRemovedInvalidKeysDialogIfNeeded(removedKeys: List<RemovedInvalidKeyEntity>) {
+    val keys = removedInvalidKeysViewModel.filterUnconfirmed(removedKeys)
+    if (keys.isEmpty() || navController.currentDestination?.id != R.id.messagesListFragment) return
+
+    showInfoDialog(
+      requestKey = REQUEST_KEY_REMOVED_INVALID_KEYS,
+      dialogTitle = getString(R.string.invalid_private_keys_removed),
+      dialogMsg = getString(
+        R.string.warning_invalid_private_keys_removed,
+        keys.joinToString {
+          val fingerprint = GeneralUtil.doSectionsInText(" ", it.fingerprint, 4).orEmpty().trim()
+          "$fingerprint (${it.account})"
+        }
+      ),
+      isCancelable = false,
+      bundle = Bundle().apply {
+        putLongArray(KEY_REMOVED_INVALID_KEYS_IDS, keys.mapNotNull { it.id }.toLongArray())
+      }
+    )
+  }
+
+  /**
    * The custom realization of [ActionBarDrawerToggle]. Will be used to start a labels
    * update task when the drawer will be opened.
    */
@@ -632,6 +685,16 @@ class MainActivity : BaseActivity<ActivityMainBinding>() {
 
   companion object {
     private const val REQUEST_CODE_FIX_MISSING_PASSPHRASE_TO_REFRESH_PRV_KEYS_FROM_EKM = 1000
+
+    private val KEY_REMOVED_INVALID_KEYS_IDS = GeneralUtil.generateUniqueExtraKey(
+      "KEY_REMOVED_INVALID_KEYS_IDS",
+      MainActivity::class.java
+    )
+
+    private val REQUEST_KEY_REMOVED_INVALID_KEYS = GeneralUtil.generateUniqueExtraKey(
+      "REQUEST_KEY_REMOVED_INVALID_KEYS",
+      MainActivity::class.java
+    )
 
     private val REQUEST_KEY_FIX_MISSING_PASSPHRASE = GeneralUtil.generateUniqueExtraKey(
       "REQUEST_KEY_FIX_MISSING_PASSPHRASE",

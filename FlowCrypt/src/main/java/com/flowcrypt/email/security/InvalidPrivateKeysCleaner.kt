@@ -10,6 +10,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.room.withTransaction
 import com.flowcrypt.email.database.FlowCryptRoomDatabase
 import com.flowcrypt.email.database.entity.KeyEntity
+import com.flowcrypt.email.database.entity.RemovedInvalidKeyEntity
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasValidSecretKeyMaterial
 import com.flowcrypt.email.security.pgp.PgpKey
 import com.flowcrypt.email.ui.notifications.SystemNotificationManager
@@ -72,6 +73,14 @@ object InvalidPrivateKeysCleaner {
         removedKeys.map { it.fingerprint }.toSet() - remainingFingerprints
       )
       roomDatabase.msgDao().blockUnsentEncryptedMessages()
+      //a notification can be lost, so the app also shows a warning until the user confirms it
+      roomDatabase.removedInvalidKeyDao().insertSuspend(removedKeys.map {
+        RemovedInvalidKeyEntity(
+          account = it.account,
+          accountType = it.accountType,
+          fingerprint = it.fingerprint
+        )
+      })
 
       removedKeys
     }

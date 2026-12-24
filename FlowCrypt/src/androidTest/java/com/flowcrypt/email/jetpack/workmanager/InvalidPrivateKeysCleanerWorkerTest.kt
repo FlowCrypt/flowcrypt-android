@@ -28,6 +28,7 @@ import com.flowcrypt.email.security.KeyStoreCryptoManager
 import com.flowcrypt.email.ui.notifications.SystemNotificationManager
 import com.flowcrypt.email.util.InvalidPrivateKeysGenerator
 import com.flowcrypt.email.util.PrivateKeysManager
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,6 +84,7 @@ class InvalidPrivateKeysCleanerWorkerTest {
       )
     }
     assertTrue(isWarningShown())
+    assertEquals(listOf(foreignKey.fingerprint), getFingerprintsOfRemovedKeys())
   }
 
   @Test
@@ -99,6 +101,7 @@ class InvalidPrivateKeysCleanerWorkerTest {
       getFingerprintsOfPrivateKeys().toSet()
     )
     assertFalse(isWarningShown())
+    assertEquals(emptyList<String>(), getFingerprintsOfRemovedKeys())
   }
 
   @Test
@@ -120,6 +123,7 @@ class InvalidPrivateKeysCleanerWorkerTest {
 
     assertEquals(emptyList<KeyEntity>(), removedKeys)
     assertTrue(restoredKey in keysDao.getAllKeysSuspend())
+    assertEquals(emptyList<String>(), getFingerprintsOfRemovedKeys())
     assertEquals(
       listOf(foreignKey.fingerprint),
       roomDatabase.pubKeyDao().getPublicKeysByRecipient(recipient).map { it.fingerprint }
@@ -206,6 +210,9 @@ class InvalidPrivateKeysCleanerWorkerTest {
 
   private suspend fun getFingerprintsOfPrivateKeys() =
     roomDatabase.keysDao().getAllKeysSuspend().map { it.fingerprint }
+
+  private suspend fun getFingerprintsOfRemovedKeys() =
+    roomDatabase.removedInvalidKeyDao().getAllFlow().first().map { it.fingerprint }
 
   private fun isWarningShown(): Boolean {
     val notificationManager = context.getSystemService(NotificationManager::class.java)
