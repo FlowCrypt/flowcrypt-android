@@ -23,9 +23,13 @@ import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import com.flowcrypt.email.security.pgp.PgpDecryptAndOrVerify
 import com.flowcrypt.email.security.pgp.PgpKey
 import com.flowcrypt.email.util.exception.DecryptionException
+import com.flowcrypt.email.util.exception.ExceptionUtil
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import org.bouncycastle.bcpg.KeyIdentifier
 import org.bouncycastle.openpgp.PGPException
+import org.bouncycastle.openpgp.PGPRuntimeOperationException
 import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
 import org.pgpainless.key.OpenPgpV4Fingerprint
@@ -60,12 +64,14 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
 
   private val keysLiveData = encryptedKeysLiveData.switchMap { list ->
     liveData {
-      emit(list.map {
-        it.copy(
-          privateKey = KeyStoreCryptoManager.decryptSuspend(it.privateKeyAsString).toByteArray(),
-          storedPassphrase = KeyStoreCryptoManager.decryptSuspend(it.storedPassphrase)
-        )
-      }.filter { it.hasValidSecretKeyMaterial() })
+      emit(withContext(Dispatchers.IO) {
+        list.map {
+          it.copy(
+            privateKey = KeyStoreCryptoManager.decryptSuspend(it.privateKeyAsString).toByteArray(),
+            storedPassphrase = KeyStoreCryptoManager.decryptSuspend(it.storedPassphrase)
+          )
+        }.filter { it.hasValidSecretKeyMaterial() }
+      })
     }
   }
 
@@ -98,8 +104,13 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
     PgpKey.parseKeysRaw(privateKeyAsString).pgpSecretKeyRingCollection.keyRings.asSequence()
       .any { it.hasValidSecretKeyMaterial() }
   } catch (e: IOException) {
+    ExceptionUtil.handleError(e)
     false
   } catch (e: PGPException) {
+    ExceptionUtil.handleError(e)
+    false
+  } catch (e: PGPRuntimeOperationException) {
+    ExceptionUtil.handleError(e)
     false
   }
 
