@@ -14,6 +14,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.Espresso.openActionBarOverflowOrOptionsMenu
+import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.contrib.RecyclerViewActions.scrollTo
 import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
@@ -41,6 +43,7 @@ import com.flowcrypt.email.util.TestGeneralUtil
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
+import org.apache.commons.io.FileUtils
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -403,6 +406,36 @@ class ComposeScreenExternalIntentsFlowTest : BaseTest() {
       assertFalse(activity.isDestroyed)
     }
     assertEquals(0, roomDatabase.msgDao().getOutboxMsgs(addAccountToDatabaseRule.account.email).size)
+  }
+
+  @Test
+  fun testPublicKeyIsNotAttachedIfItExceedsSizeLimit() {
+    val largestFile = TestGeneralUtil.createFileWithContent(
+      "largest.bin",
+      ByteArray((Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES - 1).toInt())
+    )
+    atts.add(largestFile)
+    activeActivityRule.launch(
+      generateIntentWithExtras(action = Intent.ACTION_SEND).apply {
+        putExtra(Intent.EXTRA_STREAM, genUriFromFile(largestFile))
+      }
+    )
+    waitUntilViewMatches(R.id.rVAttachments, withRecyclerViewItemCount(1))
+
+    openActionBarOverflowOrOptionsMenu(getTargetContext())
+    onView(withText(R.string.include_public_key))
+      .perform(click())
+
+    val warning = getResString(
+      R.string.template_warning_max_total_attachments_size,
+      FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
+    )
+    waitUntilViewMatches(
+      viewId = com.google.android.material.R.id.snackbar_text,
+      matcher = withText(warning)
+    )
+    onView(withId(R.id.rVAttachments))
+      .check(matches(withRecyclerViewItemCount(1)))
   }
 
   private fun genIntentForUri(action: String?, stringUri: String?): Intent {

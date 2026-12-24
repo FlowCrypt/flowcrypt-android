@@ -981,13 +981,7 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       if (hasAbilityToAddAtt(attachmentInfo)) {
         composeMsgViewModel.addAttachments(listOf(attachmentInfo))
       } else {
-        showInfoSnackbar(
-          requireView(), getString(
-            R.string.template_warning_max_total_attachments_size,
-            FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
-          ),
-          Snackbar.LENGTH_LONG
-        )
+        showInfoSnackbar(requireView(), getSizeLimitWarning(), Snackbar.LENGTH_LONG)
       }
     }
 
@@ -1005,6 +999,11 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       composeMsgViewModel.attachmentsStateFlow.value, newAttInfo
     )
   }
+
+  private fun getSizeLimitWarning(): String = getString(
+    R.string.template_warning_max_total_attachments_size,
+    FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
+  )
 
 
   /**
@@ -1170,13 +1169,7 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       }
       attachmentInfo?.let { composeMsgViewModel.addAttachments(listOf(it)) }
     } else {
-      showInfoSnackbar(
-        view, getString(
-          R.string.template_warning_max_total_attachments_size,
-          FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
-        ),
-        Snackbar.LENGTH_LONG
-      )
+      showInfoSnackbar(view, getSizeLimitWarning(), Snackbar.LENGTH_LONG)
     }
   }
 
@@ -1356,10 +1349,7 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       composeMsgViewModel.rejectedSharedAttachmentsFlow.collect { result ->
         toast(
           if (result is SharedAttachmentsLoader.Result.SizeLimitExceeded) {
-            getString(
-              R.string.template_warning_max_total_attachments_size,
-              FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
-            )
+            getSizeLimitWarning()
           } else {
             getString(R.string.can_not_attach_this_file)
           }
@@ -1840,7 +1830,11 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       if (composeMsgViewModel.attachmentsStateFlow.value.none {
           it.name == key.name && it.encodedSize == key.encodedSize
         }) {
-        composeMsgViewModel.addAttachments(listOf(key))
+        if (hasAbilityToAddAtt(key)) {
+          composeMsgViewModel.addAttachments(listOf(key))
+        } else {
+          showInfoSnackbar(view, getSizeLimitWarning(), Snackbar.LENGTH_LONG)
+        }
       }
     }
   }
