@@ -14,6 +14,7 @@ import com.flowcrypt.email.database.entity.RemovedInvalidKeyEntity
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasValidSecretKeyMaterial
 import com.flowcrypt.email.security.pgp.PgpKey
 import com.flowcrypt.email.ui.notifications.SystemNotificationManager
+import com.flowcrypt.email.util.DraftsQuarantine
 import com.flowcrypt.email.util.exception.ExceptionUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,14 +28,14 @@ import java.security.GeneralSecurityException
  * (see [hasValidSecretKeyMaterial]). Its public key was also saved for every address from
  * the user IDs of that key, so the app could use it to encrypt outgoing messages.
  *
- * This class removes such private keys with their public keys, blocks outgoing messages that could
- * be encrypted for them, and notifies the user.
+ * This class removes such private keys with their public keys, blocks outgoing messages and drafts
+ * that could be encrypted for them, and notifies the user.
  */
 object InvalidPrivateKeysCleaner {
   /**
    * When this method returns, the database has no private keys that are known to be invalid.
-   * Call it before encrypting or sending a message, because the work that runs when the app starts
-   * may not be finished yet.
+   * Call it before encrypting, sending, or uploading a message, because the work that runs when
+   * the app starts may not be finished yet.
    */
   suspend fun clean(context: Context) = withContext(Dispatchers.IO) {
     val keysDao = FlowCryptRoomDatabase.getDatabase(context).keysDao()
@@ -73,6 +74,7 @@ object InvalidPrivateKeysCleaner {
         removedKeys.map { it.fingerprint }.toSet() - remainingFingerprints
       )
       roomDatabase.msgDao().blockUnsentEncryptedMessages()
+      DraftsQuarantine.isolatePreparedDrafts(context)
       //a notification can be lost, so the app also shows a warning until the user confirms it
       roomDatabase.removedInvalidKeyDao().insertSuspend(removedKeys.map {
         RemovedInvalidKeyEntity(

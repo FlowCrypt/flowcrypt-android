@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.flowcrypt.email.BuildConfig
 import com.flowcrypt.email.security.InvalidPrivateKeysCleaner
+import com.flowcrypt.email.util.DraftsQuarantine
 
 /**
  * It runs [InvalidPrivateKeysCleaner] when the app starts.
@@ -21,6 +22,7 @@ class InvalidPrivateKeysCleanerWorker(context: Context, params: WorkerParameters
 
   override suspend fun doWork(): Result {
     InvalidPrivateKeysCleaner.clean(applicationContext)
+    DraftsQuarantine.processIsolatedDrafts(applicationContext)
     return Result.success()
   }
 
