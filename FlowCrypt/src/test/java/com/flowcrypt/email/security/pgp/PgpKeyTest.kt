@@ -8,16 +8,19 @@ package com.flowcrypt.email.security.pgp
 import com.flowcrypt.email.BuildConfig
 import com.flowcrypt.email.FlowCryptApplication
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.armor
-import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasSecretKeyMaterial
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasValidSecretKeyMaterial
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.toPgpKeyRingDetails
 import com.flowcrypt.email.security.model.Algo
 import com.flowcrypt.email.security.model.KeyId
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import com.flowcrypt.email.util.TestUtil
 import kotlinx.coroutines.runBlocking
+import org.bouncycastle.bcpg.BCPGInputStream
+import org.bouncycastle.bcpg.HashAlgorithmTags
 import org.bouncycastle.bcpg.S2K
 import org.bouncycastle.bcpg.SecretKeyPacket
 import org.bouncycastle.bcpg.SecretSubkeyPacket
+import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPException
 import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.bouncycastle.openpgp.PGPSecretKey
@@ -67,6 +70,29 @@ class PgpKeyTest {
         keys.add(PGPSecretKey(secretKeyPacket, publicKey))
       }
       return PGPSecretKeyRing(keys)
+    }
+
+    /**
+     * Mark unencrypted secret keys as protected with a pass phrase, but use the NULL cipher.
+     */
+    private fun makeSecretKeyRingWithFakeProtection(
+      unprotected: PGPSecretKeyRing,
+      s2kUsage: Int
+    ): PGPSecretKeyRing {
+      val s2k = S2K(HashAlgorithmTags.SHA256, ByteArray(8) { 7 }, 0x60)
+      return PGPSecretKeyRing(unprotected.secretKeys.asSequence().map { secretKey ->
+        val sourcePacket =
+          BCPGInputStream(secretKey.encoded.inputStream()).readPacket() as SecretKeyPacket
+        val publicKeyPacket = secretKey.publicKey.publicKeyPacket
+        val cipher = SymmetricKeyAlgorithmTags.NULL
+        val iv = ByteArray(8)
+        val packet = if (secretKey.isMasterKey) {
+          SecretKeyPacket(publicKeyPacket, cipher, s2kUsage, s2k, iv, sourcePacket.secretKeyData)
+        } else {
+          SecretSubkeyPacket(publicKeyPacket, cipher, s2kUsage, s2k, iv, sourcePacket.secretKeyData)
+        }
+        PGPSecretKey(packet, secretKey.publicKey)
+      }.toList())
     }
   }
 
@@ -182,7 +208,7 @@ class PgpKeyTest {
     )
     val dummyRing = makeAllDummySecretKeyRing(original)
 
-    assertFalse(dummyRing.hasSecretKeyMaterial())
+    assertFalse(dummyRing.hasValidSecretKeyMaterial())
     assertThrows(PGPException::class.java) {
       dummyRing.toPgpKeyRingDetails()
     }
@@ -221,11 +247,50 @@ class PgpKeyTest {
       loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
     )
 
-    assertTrue(secretKeyRing.hasSecretKeyMaterial())
+    assertTrue(secretKeyRing.hasValidSecretKeyMaterial())
     val details = secretKeyRing.toPgpKeyRingDetails()
     assertTrue(details.isPrivate)
     assertTrue(details.isFullyEncrypted)
     assertFalse(details.isFullyDecrypted)
+  }
+
+  @Suppress("DEPRECATION") //old keys can still use USAGE_CHECKSUM, so an attacker can use it too
+  @Test
+  fun testRejectsSecretKeyRingThatAnyPassphraseUnlocks() = runBlocking {
+    val passphrase = "some strong pass phrase"
+    val protectedKey = PgpKey.create(email = "user@flowcrypt.test", passphrase = passphrase)
+    val unprotectedKey = PgpKey.decryptKey(protectedKey, Passphrase.fromPassword(passphrase))
+
+    for (s2kUsage in listOf(SecretKeyPacket.USAGE_CHECKSUM, SecretKeyPacket.USAGE_SHA1)) {
+      val armored = makeSecretKeyRingWithFakeProtection(unprotectedKey, s2kUsage).armor()
+      val parsedRing = PgpKey.parseKeysRaw(armored).pgpSecretKeyRingCollection.first()
+
+      //the pass phrase check can't detect such a key
+      PgpKey.checkSecretKeyIntegrity(armored, Passphrase.fromPassword("wrong pass phrase"))
+
+      assertFalse(parsedRing.hasValidSecretKeyMaterial())
+      assertThrows(PGPException::class.java) { parsedRing.toPgpKeyRingDetails() }
+      assertTrue(PgpKey.parseKeys(source = armored).pgpKeyDetailsList.isEmpty())
+      assertTrue(PgpKey.parsePrivateKeys(armored).isEmpty())
+    }
+
+    assertTrue(protectedKey.hasValidSecretKeyMaterial())
+    assertTrue(unprotectedKey.hasValidSecretKeyMaterial())
+  }
+
+  @Test
+  fun testRejectsSecretKeyRingWithSingleKeyWithFakeProtection() = runBlocking {
+    val passphrase = "some strong pass phrase"
+    val protectedKey = PgpKey.create(email = "user@flowcrypt.test", passphrase = passphrase)
+    val unprotectedKey = PgpKey.decryptKey(protectedKey, Passphrase.fromPassword(passphrase))
+    val fakeKeys = makeSecretKeyRingWithFakeProtection(
+      unprotectedKey, SecretKeyPacket.USAGE_SHA1
+    ).secretKeys.asSequence().toList()
+    val protectedKeys = protectedKey.secretKeys.asSequence().toList()
+
+    val mixedRing = PGPSecretKeyRing(protectedKeys.dropLast(1) + fakeKeys.last())
+
+    assertFalse(mixedRing.hasValidSecretKeyMaterial())
   }
 
   @Test

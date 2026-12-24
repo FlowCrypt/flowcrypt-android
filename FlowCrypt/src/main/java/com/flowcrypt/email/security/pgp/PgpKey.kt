@@ -8,7 +8,7 @@ package com.flowcrypt.email.security.pgp
 import com.flowcrypt.email.core.msg.RawBlockParser
 import com.flowcrypt.email.extensions.kotlin.toInputStream
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.armor
-import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasSecretKeyMaterial
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasValidSecretKeyMaterial
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.toPgpKeyRingDetails
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import kotlinx.coroutines.Dispatchers
@@ -184,7 +184,7 @@ object PgpKey {
     withContext(Dispatchers.IO) {
       parseKeys(source = source, throwExceptionIfUnknownSource = false).pgpKeyRingCollection
         .pgpSecretKeyRingCollection.keyRings.asSequence()
-        .filter { it.hasSecretKeyMaterial() }
+        .filter { it.hasValidSecretKeyMaterial() }
         .map { it.toPgpKeyRingDetails() }
         .toList()
     }
@@ -231,7 +231,7 @@ object PgpKey {
 
     val pgpKeyDetailsList =
       getAllKeys()
-        .filterNot { it is PGPSecretKeyRing && !it.hasSecretKeyMaterial() }
+        .filterNot { it is PGPSecretKeyRing && !it.hasValidSecretKeyMaterial() }
         .mapNotNull {
           try {
             it.toPgpKeyRingDetails(hideArmorMeta = hideArmorMeta)
