@@ -85,7 +85,10 @@ class CreateMessageActivity : BaseActivity<ActivityCreateMessageBinding>(),
     isNavigationArrowDisplayed = true
     val navGraph = navController.navInflater.inflate(R.navigation.create_msg_graph)
     navController.setGraph(navGraph, createStartDestinationArgs(intent))
-    FileAndDirectoryUtils.cleanDir(File(cacheDir, Constants.DRAFT_CACHE_DIR))
+    if (savedInstanceState == null) {
+      //a recreated activity still uses the files that were copied there before
+      FileAndDirectoryUtils.cleanDir(File(cacheDir, Constants.DRAFT_CACHE_DIR))
+    }
     applyInsetsToSupportEdgeToEdge()
   }
 
@@ -131,8 +134,9 @@ class CreateMessageActivity : BaseActivity<ActivityCreateMessageBinding>(),
   fun applyInsetsToSupportEdgeToEdge() {
     ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
       binding.appBarLayout.updatePadding(top = bars.top)
-      binding.root.updatePadding(bottom = bars.bottom)
+      binding.root.updatePadding(bottom = maxOf(bars.bottom, ime.bottom))
       insets
     }
   }

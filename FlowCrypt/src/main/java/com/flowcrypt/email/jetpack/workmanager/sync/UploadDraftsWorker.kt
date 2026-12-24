@@ -16,6 +16,7 @@ import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.MessageEntity
 import com.flowcrypt.email.extensions.threadIdAsLong
 import com.flowcrypt.email.extensions.uid
+import com.flowcrypt.email.security.InvalidPrivateKeysCleaner
 import com.flowcrypt.email.security.KeyStoreCryptoManager
 import com.flowcrypt.email.util.CacheManager
 import com.flowcrypt.email.util.FileAndDirectoryUtils
@@ -110,6 +111,9 @@ class UploadDraftsWorker(context: Context, params: WorkerParameters) :
   private suspend fun uploadDraftsInternal(
     action: suspend (messageEntity: MessageEntity, mimeMessage: MimeMessage) -> Unit
   ) = withContext(Dispatchers.IO) {
+    //a draft can be encrypted for an invalid key that is not removed yet
+    InvalidPrivateKeysCleaner.clean(applicationContext)
+
     val draftsDir = CacheManager.getDraftDirectory(applicationContext)
     val directories = draftsDir.listFiles(FileFilter { it.isDirectory }) ?: emptyArray()
     var attemptsCount = 0

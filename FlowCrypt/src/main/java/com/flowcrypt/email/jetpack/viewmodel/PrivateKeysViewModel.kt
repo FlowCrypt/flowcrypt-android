@@ -15,6 +15,7 @@ import androidx.lifecycle.asFlow
 import androidx.lifecycle.liveData
 import androidx.lifecycle.switchMap
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.flowcrypt.email.R
 import com.flowcrypt.email.api.email.EmailUtil
 import com.flowcrypt.email.api.email.protocol.OpenStoreHelper
@@ -232,88 +233,100 @@ class PrivateKeysViewModel(application: Application) : AccountViewModel(applicat
             )
           }
 
-          val existingKeyEntity = roomDatabase.keysDao().getKeyByAccountAndFingerprintSuspend(
-            accountEntity.email.lowercase(), fingerprint
-          )
-
-          if (existingKeyEntity != null) {
-            val decryptedPrivateKey =
-              KeyStoreCryptoManager.decryptSuspend(String(existingKeyEntity.privateKey))
-            val existingPgpKeyDetails =
-              PgpKey.parseKeys(decryptedPrivateKey).pgpKeyDetailsList.firstOrNull()
-
-            if (existingPgpKeyDetails?.isNewerThan(pgpKeyRingDetails) == true) {
-              continue
-            }
-          }
-
-          val encryptedPassphrase =
-            if (pgpKeyRingDetails.passphraseType == KeyEntity.PassphraseType.DATABASE) {
-              KeyStoreCryptoManager.encryptSuspend(
-                String(requireNotNull(pgpKeyRingDetails.tempPassphrase))
-              )
-            } else null
-
-          val encryptedPrvKey =
-            KeyStoreCryptoManager.encryptSuspend(pgpKeyRingDetails.privateKey).toByteArray()
-
-          val keyEntity = (existingKeyEntity ?: pgpKeyRingDetails.toKeyEntity(accountEntity)).copy(
-            source = requireNotNull(
-              pgpKeyRingDetails.importInfo?.importSourceType?.toPrivateKeySourceTypeString()
-            ),
-            privateKey = encryptedPrvKey,
-            storedPassphrase = encryptedPassphrase
-          )
-          val isAddedOrUpdated = if (existingKeyEntity != null) {
-            roomDatabase.keysDao().updateSuspend(keyEntity) > 0
-          } else {
-            roomDatabase.keysDao().insertSuspend(keyEntity) > 0
-          }
-
-          if (isAddedOrUpdated) {
-            if (pgpKeyRingDetails.passphraseType == KeyEntity.PassphraseType.RAM) {
-              keysStorage.putPassphraseToCache(
-                fingerprint = fingerprint,
-                passphrase = Passphrase(pgpKeyRingDetails.tempPassphrase),
-                validUntil = keysStorage.calculateLifeTimeForPassphrase(),
-                passphraseType = KeyEntity.PassphraseType.RAM
-              )
-            }
-
-            //update pub keys
-            val recipientDao = roomDatabase.recipientDao()
-            val pubKeysDao = roomDatabase.pubKeyDao()
-            for (mimeAddress in pgpKeyRingDetails.mimeAddresses) {
-              val address = mimeAddress.address.lowercase()
-              val name = mimeAddress.personal
-
-              val existingRecipientWithPubKeys =
-                recipientDao.getRecipientWithPubKeysByEmailSuspend(address)
-              if (existingRecipientWithPubKeys == null) {
-                recipientDao.insertSuspend(RecipientEntity(email = address, name = name))
-              }
-
-              val existingPubKeyEntity =
-                pubKeysDao.getPublicKeyByRecipientAndFingerprint(
-                  address,
-                  pgpKeyRingDetails.fingerprint
-                )
-              if (existingPubKeyEntity == null) {
-                pubKeysDao.insertSuspend(pgpKeyRingDetails.toPublicKeyEntity(address))
-              } else if (existingKeyEntity != null) {
-                pubKeysDao.updateSuspend(
-                  existingPubKeyEntity.copy(
-                    publicKey = pgpKeyRingDetails.publicKey.toByteArray()
-                  )
-                )
-              }
-            }
-          }
+          saveKeyToDatabase(accountEntity, pgpKeyRingDetails)
         }
         savePrivateKeysLiveData.value = Result.success(Pair(accountEntity, keys))
       } catch (e: Exception) {
         e.printStackTrace()
         savePrivateKeysLiveData.value = Result.exception(SavePrivateKeyToDatabaseException(keys, e))
+      }
+    }
+  }
+
+  /**
+   * The transaction guarantees that an existing key can't be deleted between reading and updating
+   * it, for example by [com.flowcrypt.email.security.InvalidPrivateKeysCleaner].
+   */
+  private suspend fun saveKeyToDatabase(
+    accountEntity: AccountEntity,
+    pgpKeyRingDetails: PgpKeyRingDetails
+  ) = roomDatabase.withTransaction {
+    val fingerprint = pgpKeyRingDetails.fingerprint
+    val existingKeyEntity = roomDatabase.keysDao().getKeyByAccountAndFingerprintSuspend(
+      accountEntity.email.lowercase(), fingerprint
+    )
+
+    if (existingKeyEntity != null) {
+      val decryptedPrivateKey =
+        KeyStoreCryptoManager.decryptSuspend(String(existingKeyEntity.privateKey))
+      val existingPgpKeyDetails =
+        PgpKey.parseKeys(decryptedPrivateKey).pgpKeyDetailsList.firstOrNull()
+
+      if (existingPgpKeyDetails?.isNewerThan(pgpKeyRingDetails) == true) {
+        return@withTransaction
+      }
+    }
+
+    val encryptedPassphrase =
+      if (pgpKeyRingDetails.passphraseType == KeyEntity.PassphraseType.DATABASE) {
+        KeyStoreCryptoManager.encryptSuspend(
+          String(requireNotNull(pgpKeyRingDetails.tempPassphrase))
+        )
+      } else null
+
+    val encryptedPrvKey =
+      KeyStoreCryptoManager.encryptSuspend(pgpKeyRingDetails.privateKey).toByteArray()
+
+    val keyEntity = (existingKeyEntity ?: pgpKeyRingDetails.toKeyEntity(accountEntity)).copy(
+      source = requireNotNull(
+        pgpKeyRingDetails.importInfo?.importSourceType?.toPrivateKeySourceTypeString()
+      ),
+      privateKey = encryptedPrvKey,
+      storedPassphrase = encryptedPassphrase
+    )
+    val isAddedOrUpdated = if (existingKeyEntity != null) {
+      roomDatabase.keysDao().updateSuspend(keyEntity) > 0
+    } else {
+      roomDatabase.keysDao().insertSuspend(keyEntity) > 0
+    }
+
+    if (isAddedOrUpdated) {
+      if (pgpKeyRingDetails.passphraseType == KeyEntity.PassphraseType.RAM) {
+        keysStorage.putPassphraseToCache(
+          fingerprint = fingerprint,
+          passphrase = Passphrase(pgpKeyRingDetails.tempPassphrase),
+          validUntil = keysStorage.calculateLifeTimeForPassphrase(),
+          passphraseType = KeyEntity.PassphraseType.RAM
+        )
+      }
+
+      //update pub keys
+      val recipientDao = roomDatabase.recipientDao()
+      val pubKeysDao = roomDatabase.pubKeyDao()
+      for (mimeAddress in pgpKeyRingDetails.mimeAddresses) {
+        val address = mimeAddress.address.lowercase()
+        val name = mimeAddress.personal
+
+        val existingRecipientWithPubKeys =
+          recipientDao.getRecipientWithPubKeysByEmailSuspend(address)
+        if (existingRecipientWithPubKeys == null) {
+          recipientDao.insertSuspend(RecipientEntity(email = address, name = name))
+        }
+
+        val existingPubKeyEntity =
+          pubKeysDao.getPublicKeyByRecipientAndFingerprint(
+            address,
+            pgpKeyRingDetails.fingerprint
+          )
+        if (existingPubKeyEntity == null) {
+          pubKeysDao.insertSuspend(pgpKeyRingDetails.toPublicKeyEntity(address))
+        } else if (existingKeyEntity != null) {
+          pubKeysDao.updateSuspend(
+            existingPubKeyEntity.copy(
+              publicKey = pgpKeyRingDetails.publicKey.toByteArray()
+            )
+          )
+        }
       }
     }
   }
@@ -468,11 +481,20 @@ class PrivateKeysViewModel(application: Application) : AccountViewModel(applicat
           fingerprintListOfDeleteCandidates.contains(it.fingerprint.lowercase())
         }
 
-        if (keys.size == allKeyEntitiesOfAccount.size) {
+        //the database can have invalid keys that the app doesn't use, so we skip them here
+        val hasRemainingKeys = keysStorage.getRawKeys().any {
+          it.fingerprint.lowercase() !in fingerprintListOfDeleteCandidates
+        }
+
+        if (!hasRemainingKeys) {
           throw IllegalArgumentException(context.getString(R.string.please_leave_at_least_one_key))
         }
 
-        roomDatabase.keysDao().deleteSuspend(deleteCandidates)
+        roomDatabase.withTransaction {
+          roomDatabase.keysDao().deleteSuspend(deleteCandidates)
+          //otherwise the app would still encrypt messages to the user's own address for these keys
+          roomDatabase.pubKeyDao().deleteIfNoPrivateKey(deleteCandidates.map { it.fingerprint })
+        }
 
         deleteKeysLiveData.value = Result.success(true)
       } catch (e: Exception) {

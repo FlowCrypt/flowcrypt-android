@@ -32,6 +32,7 @@ import com.flowcrypt.email.database.dao.LabelDao
 import com.flowcrypt.email.database.dao.MessageDao
 import com.flowcrypt.email.database.dao.PubKeyDao
 import com.flowcrypt.email.database.dao.RecipientDao
+import com.flowcrypt.email.database.dao.RemovedInvalidKeyDao
 import com.flowcrypt.email.database.entity.AccountAliasesEntity
 import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.AccountSettingsEntity
@@ -42,10 +43,12 @@ import com.flowcrypt.email.database.entity.LabelEntity
 import com.flowcrypt.email.database.entity.MessageEntity
 import com.flowcrypt.email.database.entity.PublicKeyEntity
 import com.flowcrypt.email.database.entity.RecipientEntity
+import com.flowcrypt.email.database.entity.RemovedInvalidKeyEntity
 import com.flowcrypt.email.extensions.android.content.fillWithDataFromCursor
 import com.flowcrypt.email.extensions.kotlin.toInputStream
 import com.flowcrypt.email.security.KeyStoreCryptoManager
 import com.flowcrypt.email.security.pgp.PgpKey
+import com.flowcrypt.email.util.DraftsQuarantine
 import com.flowcrypt.email.util.OutgoingMessagesManager
 import jakarta.mail.Session
 import jakarta.mail.internet.MimeMessage
@@ -73,6 +76,7 @@ import java.util.UUID
     MessageEntity::class,
     PublicKeyEntity::class,
     AccountSettingsEntity::class,
+    RemovedInvalidKeyEntity::class,
   ],
   version = FlowCryptRoomDatabase.DB_VERSION
 )
@@ -101,6 +105,8 @@ abstract class FlowCryptRoomDatabase : RoomDatabase() {
   abstract fun pubKeyDao(): PubKeyDao
   abstract fun accountSettingsDao(): AccountSettingsDao
 
+  abstract fun removedInvalidKeyDao(): RemovedInvalidKeyDao
+
   @WorkerThread
   fun forceDatabaseCreationIfNeeded() {
     super.openHelper.readableDatabase
@@ -108,7 +114,7 @@ abstract class FlowCryptRoomDatabase : RoomDatabase() {
 
   companion object {
     const val DB_NAME = "flowcrypt.db"
-    const val DB_VERSION = 46
+    const val DB_VERSION = 47
 
     private val MIGRATION_1_3 = object : FlowCryptMigration(1, 3) {
       override fun doMigration(database: SupportSQLiteDatabase) {
@@ -1785,6 +1791,7 @@ abstract class FlowCryptRoomDatabase : RoomDatabase() {
           MIGRATION_43_44,
           MIGRATION_44_45,
           MIGRATION_45_46,
+          Migration46to47(context.applicationContext),
         ).build()
         INSTANCE = instance
         return instance
@@ -1882,6 +1889,65 @@ abstract class FlowCryptRoomDatabase : RoomDatabase() {
             "FROM $tempTableName;"
       )
       database.execSQL("DROP TABLE IF EXISTS $tempTableName;")
+    }
+  }
+
+  class Migration46to47(private val context: Context) : FlowCryptMigration(46, 47) {
+    override fun doMigration(database: SupportSQLiteDatabase) {
+      //ref https://github.com/FlowCrypt/flowcrypt-android/issues/3399
+      database.execSQL(
+        "CREATE TABLE IF NOT EXISTS `removed_invalid_keys` (" +
+            "`_id` INTEGER PRIMARY KEY AUTOINCREMENT, " +
+            "`account` TEXT NOT NULL, " +
+            "`account_type` TEXT DEFAULT NULL, " +
+            "`fingerprint` TEXT NOT NULL, " +
+            "FOREIGN KEY(`account`, `account_type`) " +
+            "REFERENCES `accounts`(`email`, `account_type`) " +
+            "ON UPDATE NO ACTION ON DELETE CASCADE )"
+      )
+      database.execSQL(
+        "CREATE INDEX IF NOT EXISTS `account_account_type_in_removed_invalid_keys` " +
+            "ON `removed_invalid_keys` (`account`, `account_type`)"
+      )
+
+      deletePublicKeysOfDeletedPrivateKeys(database)
+    }
+
+    /**
+     * Previous app versions didn't delete public keys together with a private key. If such a key
+     * was invalid, its owner would still be able to read messages to these recipients. We can't
+     * check deleted keys, so we delete all of them that belong to the address of an account or to
+     * its alias. The app will look for a public key of that address again when it is needed.
+     *
+     * Messages and drafts that are already encrypted don't depend on the stored keys, so they must
+     * be blocked in the same transaction. After it there is nothing left to find them by.
+     */
+    private fun deletePublicKeysOfDeletedPrivateKeys(database: SupportSQLiteDatabase) {
+      val hasKeysToDelete =
+        database.query("SELECT 1 FROM public_keys WHERE $CONDITION_OF_DELETED_KEYS LIMIT 1")
+          .use { it.moveToFirst() }
+      if (!hasKeysToDelete) return
+
+      //29 is ERROR_ENCRYPTED_FOR_INVALID_KEY. The skipped states are SENT, SENT_WITHOUT_LOCAL_COPY,
+      //ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER and QUEUED_MAKE_COPY_IN_SENT_FOLDER.
+      database.execSQL(
+        "UPDATE messages SET state = 29 " +
+            "WHERE folder = 'Outbox' AND (is_encrypted IS NULL OR is_encrypted != 0) " +
+            "AND (state IS NULL OR state NOT IN (5, 6, 19, 20))"
+      )
+      DraftsQuarantine.isolatePreparedDrafts(context)
+      database.execSQL("DELETE FROM public_keys WHERE $CONDITION_OF_DELETED_KEYS")
+    }
+
+    companion object {
+      private const val ADDRESSES_OF_USER =
+        "SELECT LOWER(email) FROM accounts UNION " +
+            "SELECT LOWER(send_as_email) FROM accounts_aliases WHERE send_as_email IS NOT NULL"
+
+      private const val CONDITION_OF_DELETED_KEYS =
+        "fingerprint NOT IN (SELECT fingerprint FROM keys) " +
+            "AND fingerprint IN (SELECT fingerprint FROM public_keys " +
+            "WHERE LOWER(recipient) IN ($ADDRESSES_OF_USER))"
     }
   }
 }
