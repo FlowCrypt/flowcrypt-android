@@ -326,6 +326,8 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
             MessageType.REPLY_ALL
           ) && args.serviceInfo?.systemMsg == null
         },
+        isQuoteFromEncryptedMessage =
+          args.incomingMessageInfo?.encryptionType == MessageEncryptionType.ENCRYPTED,
         draftThreadId = if (args.incomingMessageInfo?.msgEntity?.isDraft == true) {
           args.incomingMessageInfo?.msgEntity?.threadId
         } else null
@@ -1085,15 +1087,9 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
    */
   private fun sendMsg() {
     dismissCurrentSnackBar()
-    val outgoingMessageInfo = composeMsgViewModel.outgoingMessageInfoStateFlow.value.let { info ->
-      info.copy(
-        draftId = draftViewModel.getSessionDraftMessageEntity()?.draftId,
-        quotedTextForReply = info.quotedTextForReply.takeUnless {
-          args.incomingMessageInfo?.encryptionType == MessageEncryptionType.ENCRYPTED &&
-            composeMsgViewModel.msgEncryptionType == MessageEncryptionType.STANDARD
-        }
-      )
-    }
+    val outgoingMessageInfo = composeMsgViewModel.outgoingMessageInfoStateFlow.value.copy(
+      draftId = draftViewModel.getSessionDraftMessageEntity()?.draftId
+    )
 
     navController?.navigate(
       CreateMessageFragmentDirections
