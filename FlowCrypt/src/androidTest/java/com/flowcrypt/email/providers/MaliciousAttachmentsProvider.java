@@ -10,6 +10,7 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 
 import java.io.FileNotFoundException;
@@ -38,9 +39,15 @@ public class MaliciousAttachmentsProvider extends ContentProvider {
    */
   public static final String BLOCKED_READ = "blocked_read.bin";
   /**
+   * Doesn't answer a query for a long time.
+   */
+  public static final String BLOCKED_QUERY = "blocked_query.bin";
+  /**
    * Rejects the access, as if the URI wasn't granted.
    */
   public static final String ACCESS_DENIED = "access_denied.bin";
+
+  private static final long BLOCKED_QUERY_DURATION_MS = 30_000;
 
   // keeps the write side open, otherwise the garbage collector would end the stream
   private static ParcelFileDescriptor blockedWriteSide;
@@ -60,6 +67,10 @@ public class MaliciousAttachmentsProvider extends ContentProvider {
     String behavior = uri.getLastPathSegment();
     if (ACCESS_DENIED.equals(behavior)) {
       throw new SecurityException("Permission Denial");
+    }
+
+    if (BLOCKED_QUERY.equals(behavior)) {
+      SystemClock.sleep(BLOCKED_QUERY_DURATION_MS);
     }
 
     long size = OVERFLOWED_SIZE.equals(behavior) ? Integer.MAX_VALUE + 1L : 1L;

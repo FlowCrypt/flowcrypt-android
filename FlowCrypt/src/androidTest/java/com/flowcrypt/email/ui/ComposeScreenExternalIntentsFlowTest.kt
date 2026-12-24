@@ -472,8 +472,11 @@ class ComposeScreenExternalIntentsFlowTest : BaseTest() {
   }
 
   private fun checkAtts(attachmentsCount: Int) {
-    onView(withId(R.id.rVAttachments))
-      .check(matches(withRecyclerViewItemCount(attachmentsCount)))
+    //shared attachments are copied in the background
+    waitUntilViewMatches(
+      viewId = R.id.rVAttachments,
+      matcher = withRecyclerViewItemCount(attachmentsCount)
+    )
 
     atts.take(attachmentsCount).forEach {
       onView(withId(R.id.rVAttachments))
