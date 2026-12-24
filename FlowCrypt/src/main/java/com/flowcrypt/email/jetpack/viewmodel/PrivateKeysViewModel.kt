@@ -490,7 +490,11 @@ class PrivateKeysViewModel(application: Application) : AccountViewModel(applicat
           throw IllegalArgumentException(context.getString(R.string.please_leave_at_least_one_key))
         }
 
-        roomDatabase.keysDao().deleteSuspend(deleteCandidates)
+        roomDatabase.withTransaction {
+          roomDatabase.keysDao().deleteSuspend(deleteCandidates)
+          //otherwise the app would still encrypt messages to the user's own address for these keys
+          roomDatabase.pubKeyDao().deleteIfNoPrivateKey(deleteCandidates.map { it.fingerprint })
+        }
 
         deleteKeysLiveData.value = Result.success(true)
       } catch (e: Exception) {

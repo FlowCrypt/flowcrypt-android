@@ -67,12 +67,7 @@ object InvalidPrivateKeysCleaner {
       }
       if (removedKeys.isEmpty()) return@withTransaction removedKeys
 
-      //another account can have a valid private key with the same fingerprint
-      val remainingFingerprints =
-        roomDatabase.keysDao().getAllKeysSuspend().map { it.fingerprint }.toSet()
-      roomDatabase.pubKeyDao().deleteByFingerprints(
-        removedKeys.map { it.fingerprint }.toSet() - remainingFingerprints
-      )
+      roomDatabase.pubKeyDao().deleteIfNoPrivateKey(removedKeys.map { it.fingerprint }.toSet())
       roomDatabase.msgDao().blockUnsentEncryptedMessages()
       DraftsQuarantine.isolatePreparedDrafts(context)
       //a notification can be lost, so the app also shows a warning until the user confirms it
