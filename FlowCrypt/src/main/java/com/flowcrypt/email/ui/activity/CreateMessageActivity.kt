@@ -85,7 +85,10 @@ class CreateMessageActivity : BaseActivity<ActivityCreateMessageBinding>(),
     isNavigationArrowDisplayed = true
     val navGraph = navController.navInflater.inflate(R.navigation.create_msg_graph)
     navController.setGraph(navGraph, createStartDestinationArgs(intent))
-    FileAndDirectoryUtils.cleanDir(File(cacheDir, Constants.DRAFT_CACHE_DIR))
+    if (savedInstanceState == null) {
+      //a recreated activity still uses the files that were copied there before
+      FileAndDirectoryUtils.cleanDir(File(cacheDir, Constants.DRAFT_CACHE_DIR))
+    }
     applyInsetsToSupportEdgeToEdge()
   }
 

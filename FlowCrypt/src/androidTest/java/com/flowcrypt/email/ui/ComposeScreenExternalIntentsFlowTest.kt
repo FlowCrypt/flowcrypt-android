@@ -5,6 +5,9 @@
 
 package com.flowcrypt.email.ui
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -14,8 +17,13 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.Espresso.openActionBarOverflowOrOptionsMenu
+import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.contrib.RecyclerViewActions.scrollTo
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.Intents.intending
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
@@ -26,6 +34,7 @@ import com.flowcrypt.email.Constants
 import com.flowcrypt.email.R
 import com.flowcrypt.email.TestConstants
 import com.flowcrypt.email.base.BaseTest
+import com.flowcrypt.email.extensions.android.content.getParcelableExtraViaExt
 import com.flowcrypt.email.junit.annotations.FlowCryptTestSettings
 import com.flowcrypt.email.matchers.CustomMatchers.Companion.withRecyclerViewItemCount
 import com.flowcrypt.email.rules.AddAccountToDatabaseRule
@@ -41,9 +50,11 @@ import com.flowcrypt.email.util.TestGeneralUtil
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
+import org.apache.commons.io.FileUtils
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -405,6 +416,64 @@ class ComposeScreenExternalIntentsFlowTest : BaseTest() {
     assertEquals(0, roomDatabase.msgDao().getOutboxMsgs(addAccountToDatabaseRule.account.email).size)
   }
 
+  @Test
+  fun testPreviewSharedAttachment() {
+    activeActivityRule.launch(
+      generateIntentWithExtras(action = Intent.ACTION_SEND, attachmentsCount = 1)
+    )
+    waitUntilViewMatches(R.id.rVAttachments, withRecyclerViewItemCount(1))
+    closeSoftKeyboard()
+
+    Intents.init()
+    try {
+      intending(hasAction(Intent.ACTION_CHOOSER))
+        .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, null))
+      onView(withId(R.id.imageButtonPreviewAtt)).perform(click())
+
+      val chooserIntent = Intents.getIntents().single { it.action == Intent.ACTION_CHOOSER }
+      val previewIntent =
+        requireNotNull(chooserIntent.getParcelableExtraViaExt<Intent>(Intent.EXTRA_INTENT))
+      val uri = requireNotNull(previewIntent.data)
+      assertEquals(ContentResolver.SCHEME_CONTENT, uri.scheme)
+      assertTrue(previewIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+      val previewedText = getTargetContext().contentResolver.openInputStream(uri)
+        ?.use { it.reader().readText() }
+      assertEquals(atts.first().readText(), previewedText)
+    } finally {
+      Intents.release()
+    }
+  }
+
+  @Test
+  fun testPublicKeyIsNotAttachedIfItExceedsSizeLimit() {
+    val largestFile = TestGeneralUtil.createFileWithContent(
+      "largest.bin",
+      ByteArray((Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES - 1).toInt())
+    )
+    atts.add(largestFile)
+    activeActivityRule.launch(
+      generateIntentWithExtras(action = Intent.ACTION_SEND).apply {
+        putExtra(Intent.EXTRA_STREAM, genUriFromFile(largestFile))
+      }
+    )
+    waitUntilViewMatches(R.id.rVAttachments, withRecyclerViewItemCount(1))
+
+    openActionBarOverflowOrOptionsMenu(getTargetContext())
+    onView(withText(R.string.include_public_key))
+      .perform(click())
+
+    val warning = getResString(
+      R.string.template_warning_max_total_attachments_size,
+      FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
+    )
+    waitUntilViewMatches(
+      viewId = com.google.android.material.R.id.snackbar_text,
+      matcher = withText(warning)
+    )
+    onView(withId(R.id.rVAttachments))
+      .check(matches(withRecyclerViewItemCount(1)))
+  }
+
   private fun genIntentForUri(action: String?, stringUri: String?): Intent {
     return Intent(getTargetContext(), CreateMessageActivity::class.java).apply {
       this.action = action
@@ -472,8 +541,11 @@ class ComposeScreenExternalIntentsFlowTest : BaseTest() {
   }
 
   private fun checkAtts(attachmentsCount: Int) {
-    onView(withId(R.id.rVAttachments))
-      .check(matches(withRecyclerViewItemCount(attachmentsCount)))
+    //shared attachments are copied in the background
+    waitUntilViewMatches(
+      viewId = R.id.rVAttachments,
+      matcher = withRecyclerViewItemCount(attachmentsCount)
+    )
 
     atts.take(attachmentsCount).forEach {
       onView(withId(R.id.rVAttachments))

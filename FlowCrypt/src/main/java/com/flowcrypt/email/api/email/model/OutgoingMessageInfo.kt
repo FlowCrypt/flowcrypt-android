@@ -42,12 +42,22 @@ data class OutgoingMessageInfo(
   @Expose val timestamp: Long = System.currentTimeMillis(),
   @Expose val signature: String? = null,
   @Expose val quotedTextForReply: String? = null,
+  @Expose val isQuoteFromEncryptedMessage: Boolean = false,
   @Expose val draftId: String? = null,
   @Expose val draftThreadId: Long? = null,
 ) : Parcelable {
 
   @IgnoredOnParcel
   val isPasswordProtected = password?.isNotEmpty()
+
+  /**
+   * The quote that is added to a reply on sending or saving a draft. The user doesn't see it in
+   * the editor, so decrypted text must not get into a message that isn't encrypted.
+   */
+  fun getHiddenQuote(): String? = quotedTextForReply.takeIf {
+    messageType in arrayOf(MessageType.REPLY, MessageType.REPLY_ALL) &&
+        (encryptionType == MessageEncryptionType.ENCRYPTED || !isQuoteFromEncryptedMessage)
+  }
 
   /**
    * Generate a list of the all recipients.
@@ -91,6 +101,7 @@ data class OutgoingMessageInfo(
     if (timestamp != other.timestamp) return false
     if (signature != other.signature) return false
     if (quotedTextForReply != other.quotedTextForReply) return false
+    if (isQuoteFromEncryptedMessage != other.isQuoteFromEncryptedMessage) return false
     if (draftId != other.draftId) return false
     if (draftThreadId != other.draftThreadId) return false
     return true
@@ -114,6 +125,7 @@ data class OutgoingMessageInfo(
     result = 31 * result + timestamp.hashCode()
     result = 31 * result + (signature?.hashCode() ?: 0)
     result = 31 * result + (quotedTextForReply?.hashCode() ?: 0)
+    result = 31 * result + isQuoteFromEncryptedMessage.hashCode()
     result = 31 * result + (draftId?.hashCode() ?: 0)
     result = 31 * result + (draftThreadId?.hashCode() ?: 0)
     return result
