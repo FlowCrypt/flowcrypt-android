@@ -27,6 +27,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.graphics.BlendModeColorFilterCompat
 import androidx.core.graphics.BlendModeCompat
 import androidx.core.view.MenuHost
@@ -258,7 +259,7 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       override fun onPreviewClick(attachmentInfo: AttachmentInfo) {
         if (attachmentInfo.uri != null) {
           val intent = GeneralUtil.genViewAttachmentIntent(
-            uri = attachmentInfo.uri,
+            uri = getUriForPreview(attachmentInfo.uri),
             attachmentInfo = attachmentInfo,
             useCommonPattern = SharedPreferencesHelper.getBoolean(
               sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext()),
@@ -998,6 +999,19 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
     return AttachmentSizeUtils.canAddAttachment(
       composeMsgViewModel.attachmentsStateFlow.value, newAttInfo
     )
+  }
+
+  /**
+   * Shared attachments are kept as files in the private cache. Other apps can't read them there, and
+   * Android doesn't allow sending file:// URIs to other apps.
+   */
+  private fun getUriForPreview(uri: Uri): Uri {
+    val path = uri.path
+    return if (ContentResolver.SCHEME_FILE.equals(uri.scheme, ignoreCase = true) && path != null) {
+      FileProvider.getUriForFile(requireContext(), Constants.FILE_PROVIDER_AUTHORITY, File(path))
+    } else {
+      uri
+    }
   }
 
   private fun getSizeLimitWarning(): String = getString(
