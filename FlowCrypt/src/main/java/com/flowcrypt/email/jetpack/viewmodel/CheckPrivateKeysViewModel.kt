@@ -121,7 +121,12 @@ class CheckPrivateKeysViewModel(
             if (prvKey.isNullOrEmpty()) {
               e = IllegalArgumentException("Empty source")
             } else {
-              if (!copy.isFullyDecrypted) {
+              if (copy.isFullyDecrypted) {
+                //any pass phrase would be accepted, so it can't prove that it is the user's key
+                e = IllegalArgumentException(
+                  context.getString(R.string.found_not_fully_encrypted_key, copy.fingerprint)
+                )
+              } else {
                 try {
                   PgpKey.decryptKey(prvKey, passphrase)
                   //https://github.com/FlowCrypt/flowcrypt-android/issues/1669

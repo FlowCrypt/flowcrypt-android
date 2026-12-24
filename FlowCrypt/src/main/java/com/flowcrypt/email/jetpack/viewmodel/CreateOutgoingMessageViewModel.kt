@@ -20,6 +20,7 @@ import com.flowcrypt.email.jetpack.workmanager.DownloadForwardedAttachmentsWorke
 import com.flowcrypt.email.jetpack.workmanager.HandlePasswordProtectedMsgWorker
 import com.flowcrypt.email.jetpack.workmanager.MessagesSenderWorker
 import com.flowcrypt.email.model.MessageEncryptionType
+import com.flowcrypt.email.security.InvalidPrivateKeysCleaner
 import com.flowcrypt.email.security.KeyStoreCryptoManager
 import com.flowcrypt.email.service.ProcessingOutgoingMessageInfoHelper
 import com.flowcrypt.email.util.FileAndDirectoryUtils
@@ -63,6 +64,8 @@ class CreateOutgoingMessageViewModel(
     withContext(Dispatchers.IO) {
       var messageEntity: MessageEntity? = null
       return@withContext try {
+        InvalidPrivateKeysCleaner.clean(context)
+
         val activeAccount = getActiveAccountSuspend()
           ?: throw IllegalStateException("No active account")
 

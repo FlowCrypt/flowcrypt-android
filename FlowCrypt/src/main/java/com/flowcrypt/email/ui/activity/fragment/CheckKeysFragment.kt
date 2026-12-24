@@ -204,6 +204,24 @@ class CheckKeysFragment : BaseFragment<FragmentCheckKeysBinding>() {
         uniqueKeysCount
       )
     }
+    showKeysDetails()
+  }
+
+  /**
+   * Anyone can put a backup in the mailbox, so the user must see which keys are going to be restored.
+   */
+  private fun showKeysDetails() {
+    val shouldBeShown =
+      args.sourceType == KeyImportDetails.SourceType.EMAIL && remainingKeys.isNotEmpty()
+    binding?.textViewKeysDetails?.visibleOrGone(shouldBeShown)
+    if (!shouldBeShown) return
+
+    binding?.textViewKeysDetails?.text = remainingKeys.distinctBy { it.fingerprint }
+      .joinToString(separator = "\n\n") { key ->
+        val fingerprint = GeneralUtil.doSectionsInText(" ", key.fingerprint, 4).orEmpty().trim()
+        (listOf(getString(R.string.fingerprint_of_key, fingerprint)) + key.getUserIdsToDisplay())
+          .joinToString(separator = "\n")
+      }
   }
 
   private fun setupCheckPrivateKeysViewModel() {
@@ -247,6 +265,7 @@ class CheckKeysFragment : BaseFragment<FragmentCheckKeysBinding>() {
                 }
 
                 if (remainingKeys.isNotEmpty()) {
+                  showKeysDetails()
                   binding?.buttonSkipRemainingBackups?.visible()
                   binding?.buttonSkipRemainingBackups?.text =
                     getString(R.string.skip_remaining_backups)

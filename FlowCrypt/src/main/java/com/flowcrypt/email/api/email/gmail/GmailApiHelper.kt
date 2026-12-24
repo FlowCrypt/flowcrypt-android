@@ -985,7 +985,7 @@ class GmailApiHelper {
           val msg = MimeMessage(Session.getInstance(Properties()), stream)
           val backup = EmailUtil.getKeyFromMimeMsg(msg).takeIf { it.isNotEmpty() } ?: continue
 
-          list.addAll(PgpKey.parseKeys(source = backup).pgpKeyDetailsList.map {
+          list.addAll(PgpKey.parseKeysFromEmailBackup(backup).map {
             it.copy(
               importInfo = (it.importInfo ?: PgpKeyRingDetails.ImportInfo()).copy(
                 importSourceType = KeyImportDetails.SourceType.EMAIL

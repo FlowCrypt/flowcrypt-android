@@ -71,7 +71,6 @@ import com.flowcrypt.email.extensions.incrementSafely
 import com.flowcrypt.email.extensions.visibleOrGone
 import com.flowcrypt.email.jetpack.viewmodel.LabelsViewModel
 import com.flowcrypt.email.jetpack.viewmodel.MessagesViewModel
-import com.flowcrypt.email.jetpack.workmanager.HandlePasswordProtectedMsgWorker
 import com.flowcrypt.email.jetpack.workmanager.MessagesSenderWorker
 import com.flowcrypt.email.jetpack.workmanager.sync.ArchiveMsgsWorker
 import com.flowcrypt.email.jetpack.workmanager.sync.DeleteDraftsWorker
@@ -406,7 +405,8 @@ class MessagesListFragment : BaseFragment<FragmentMessagesListBinding>(), ListPr
         MessageState.ERROR_SENDING_FAILED,
         MessageState.ERROR_PRIVATE_KEY_NOT_FOUND,
         MessageState.ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER,
-        MessageState.ERROR_PASSWORD_PROTECTED -> handleOutgoingMsgWhichHasSomeError(
+        MessageState.ERROR_PASSWORD_PROTECTED,
+        MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY -> handleOutgoingMsgWhichHasSomeError(
           msgEntity
         )
 
@@ -421,31 +421,7 @@ class MessagesListFragment : BaseFragment<FragmentMessagesListBinding>(), ListPr
               isCancelable = true
             )
           } else {
-            currentFolder?.let { localFolder ->
-              if (account?.isGoogleSignInAccount == true
-                && account?.useAPI == true
-                && account?.useConversationMode == true
-                && !isOutbox
-              ) {
-                navController?.navigateSafe(
-                  currentDestinationId = R.id.messagesListFragment,
-                  directions = MessagesListFragmentDirections
-                    .actionMessagesListFragmentToViewPagerThreadDetailsFragment(
-                      messageEntityId = msgEntity.id ?: -1,
-                      localFolder = localFolder
-                    )
-                )
-              } else {
-                navController?.navigateSafe(
-                  currentDestinationId = R.id.messagesListFragment,
-                  directions = MessagesListFragmentDirections
-                    .actionMessagesListFragmentToViewPagerMessageDetailsFragment(
-                      messageEntityId = msgEntity.id ?: -1,
-                      localFolder = localFolder
-                    )
-                )
-              }
-            }
+            openMsgDetails(msgEntity)
           }
         }
       }
@@ -455,6 +431,34 @@ class MessagesListFragment : BaseFragment<FragmentMessagesListBinding>(), ListPr
         getString(R.string.internet_connection_is_not_available),
         Snackbar.LENGTH_LONG
       )
+    }
+  }
+
+  private fun openMsgDetails(msgEntity: MessageEntity) {
+    currentFolder?.let { localFolder ->
+      if (account?.isGoogleSignInAccount == true
+        && account?.useAPI == true
+        && account?.useConversationMode == true
+        && !localFolder.isOutbox
+      ) {
+        navController?.navigateSafe(
+          currentDestinationId = R.id.messagesListFragment,
+          directions = MessagesListFragmentDirections
+            .actionMessagesListFragmentToViewPagerThreadDetailsFragment(
+              messageEntityId = msgEntity.id ?: -1,
+              localFolder = localFolder
+            )
+        )
+      } else {
+        navController?.navigateSafe(
+          currentDestinationId = R.id.messagesListFragment,
+          directions = MessagesListFragmentDirections
+            .actionMessagesListFragmentToViewPagerMessageDetailsFragment(
+              messageEntityId = msgEntity.id ?: -1,
+              localFolder = localFolder
+            )
+        )
+      }
     }
   }
 
@@ -545,6 +549,18 @@ class MessagesListFragment : BaseFragment<FragmentMessagesListBinding>(), ListPr
           dialogMsg = getString(R.string.message_failed_to_send, message),
           positiveButtonTitle = getString(R.string.retry),
           negativeButtonTitle = getString(R.string.cancel),
+          isCancelable = true
+        )
+        return
+      }
+
+      MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY -> {
+        showTwoWayDialog(
+          requestCode = REQUEST_CODE_MESSAGE_ENCRYPTED_FOR_INVALID_KEY,
+          dialogTitle = "",
+          dialogMsg = getString(R.string.warning_message_encrypted_for_invalid_key),
+          positiveButtonTitle = getString(R.string.open_message),
+          negativeButtonTitle = getString(R.string.delete_message),
           isCancelable = true
         )
         return
@@ -1228,23 +1244,7 @@ class MessagesListFragment : BaseFragment<FragmentMessagesListBinding>(), ListPr
       when (requestCode) {
         REQUEST_CODE_RETRY_TO_SEND_MESSAGES -> {
           if (result == TwoWayDialogFragment.RESULT_OK) {
-            currentFolder?.let {
-              val oldState = activeMsgEntity?.msgState
-              val newMsgState = when (oldState) {
-                MessageState.ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER ->
-                  MessageState.QUEUED_MAKE_COPY_IN_SENT_FOLDER
-
-                MessageState.ERROR_PASSWORD_PROTECTED -> MessageState.NEW_PASSWORD_PROTECTED
-
-                else -> MessageState.QUEUED
-              }
-              msgsViewModel.changeMsgsState(listOf(activeMsgEntity?.id ?: -1), it, newMsgState)
-              if (oldState == MessageState.ERROR_PASSWORD_PROTECTED) {
-                HandlePasswordProtectedMsgWorker.enqueue(requireContext())
-              } else {
-                MessagesSenderWorker.enqueue(requireContext())
-              }
-            }
+            activeMsgEntity?.let { msgsViewModel.retrySending(it) }
           }
         }
 
@@ -1263,6 +1263,13 @@ class MessagesListFragment : BaseFragment<FragmentMessagesListBinding>(), ListPr
             TwoWayDialogFragment.RESULT_CANCELED -> {
               activeMsgEntity?.let { msgsViewModel.deleteOutgoingMsgs(listOf(it)) }
             }
+          }
+        }
+
+        REQUEST_CODE_MESSAGE_ENCRYPTED_FOR_INVALID_KEY -> activeMsgEntity?.let {
+          when (result) {
+            TwoWayDialogFragment.RESULT_OK -> openMsgDetails(it)
+            TwoWayDialogFragment.RESULT_CANCELED -> msgsViewModel.deleteOutgoingMsgs(listOf(it))
           }
         }
 
@@ -1493,6 +1500,7 @@ class MessagesListFragment : BaseFragment<FragmentMessagesListBinding>(), ListPr
     private const val REQUEST_CODE_INFO_DIALOG_FAILED_TO_SEND = 15
     private const val REQUEST_CODE_DIALOG_EMPTY_TRASH = 16
     private const val REQUEST_CODE_DIALOG_FORCE_SENDING = 17
+    private const val REQUEST_CODE_MESSAGE_ENCRYPTED_FOR_INVALID_KEY = 18
 
     private const val DIALOG_MSG_MAX_LENGTH = 600
   }

@@ -36,6 +36,16 @@ interface PubKeyDao : BaseDao<PublicKeyEntity> {
     fingerprint: String
   ): PublicKeyEntity?
 
+  /**
+   * Delete public keys of deleted private keys. Call it after the private keys are deleted. If
+   * another account still has a private key with the same fingerprint, its public keys are kept.
+   */
+  @Query(
+    "DELETE FROM public_keys WHERE fingerprint IN (:fingerprints) " +
+        "AND fingerprint NOT IN (SELECT fingerprint FROM keys)"
+  )
+  suspend fun deleteIfNoPrivateKey(fingerprints: Collection<String>): Int
+
   @Query("SELECT * FROM public_keys WHERE _id = :id")
   fun getPublicKeyByIdFlow(id: Long): Flow<PublicKeyEntity?>
 

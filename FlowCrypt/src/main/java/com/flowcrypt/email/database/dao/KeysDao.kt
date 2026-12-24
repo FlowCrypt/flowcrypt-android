@@ -20,6 +20,9 @@ import kotlinx.coroutines.withContext
  */
 @Dao
 abstract class KeysDao {
+  @Query("SELECT * FROM keys")
+  abstract suspend fun getAllKeysSuspend(): List<KeyEntity>
+
   @Query("SELECT * FROM keys WHERE account = :account")
   abstract fun getAllKeysByAccount(account: String): List<KeyEntity>
 
@@ -44,6 +47,12 @@ abstract class KeysDao {
 
   @Query("SELECT * FROM keys WHERE account = :account AND fingerprint = :fingerprint")
   abstract fun getKeyByAccountAndFingerprint(account: String, fingerprint: String): KeyEntity?
+
+  /**
+   * Delete a key only if its private key is still the same as the given one.
+   */
+  @Query("DELETE FROM keys WHERE _id = :id AND private_key = :privateKey")
+  abstract suspend fun deleteIfUnchanged(id: Long, privateKey: ByteArray): Int
 
   @Insert
   abstract fun insertInternal(entity: KeyEntity): Long

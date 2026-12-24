@@ -13,8 +13,12 @@ import com.flowcrypt.email.security.model.Algo
 import com.flowcrypt.email.security.model.KeyId
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.bcpg.S2K
+import org.bouncycastle.bcpg.SecretKeyPacket
+import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPException
 import org.bouncycastle.openpgp.PGPKeyRing
+import org.bouncycastle.openpgp.PGPSecretKey
 import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.bouncycastle.openpgp.PGPSignature
 import org.pgpainless.PGPainless
@@ -47,6 +51,10 @@ fun PGPKeyRing.toPgpKeyRingDetails(hideArmorMeta: Boolean = false): PgpKeyRingDe
     if (!sigHashAlgoPolicy.isAcceptable(HashAlgorithm.SHA1)) {
       throw PGPException("Unsupported signature(HashAlgorithm = SHA1)")
     }
+  }
+
+  if (this is PGPSecretKeyRing && !hasValidSecretKeyMaterial()) {
+    throw PGPException("The key has no valid secret key material")
   }
 
   val keyRingInfo = KeyRingInfo(this)
@@ -114,6 +122,27 @@ internal fun requireAcceptableUserIdCount(userIds: Iterator<String>) {
     throw PGPException("Too many user IDs")
   }
 }
+
+/**
+ * Check that this key ring has real secret keys and that their protection is real too.
+ *
+ * A pass phrase proves that a private key belongs to the user only if it is needed to unlock
+ * the key. So a ring is invalid if it consists only of stubs without secret data (for example,
+ * GNU-dummy), or if at least one of its secret keys can be unlocked with any pass phrase.
+ */
+fun PGPSecretKeyRing.hasValidSecretKeyMaterial(): Boolean {
+  val keysWithSecretData = secretKeys.asSequence()
+    .filter { !it.isPrivateKeyEmpty && it.s2K?.type != S2K.GNU_DUMMY_S2K }
+    .toList()
+  return keysWithSecretData.isNotEmpty() && keysWithSecretData.none { it.hasFakeProtection() }
+}
+
+/**
+ * The key is marked as protected with a pass phrase, but its secret data is not encrypted.
+ * Bouncy Castle ignores the pass phrase for such keys, so any pass phrase unlocks them.
+ */
+private fun PGPSecretKey.hasFakeProtection(): Boolean =
+  s2KUsage != SecretKeyPacket.USAGE_NONE && keyEncryptionAlgorithm == SymmetricKeyAlgorithmTags.NULL
 
 @Throws(IOException::class)
 fun PGPKeyRing.armor(hideArmorMeta: Boolean = false): String =
