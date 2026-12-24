@@ -654,4 +654,6 @@
         <item quantity="many">Черновики(%1$d)</item>
     </plurals>
     <string name="loading_attachments_please_wait">Загрузка вложений, пожалуйста, подождите</string>
+    <string name="invalid_private_keys_removed">Удалены недействительные приватные ключи</string>
+    <string name="warning_invalid_private_keys_removed">FlowCrypt удалил приватные ключи, которые не были защищены вашей ключевой фразой: %1$s. Если вы не добавляли их сами, их владелец может прочитать зашифрованные сообщения, которые вы отправили, пока эти ключи были в приложении. Пожалуйста, обратитесь в службу поддержки.</string>
 </resources>

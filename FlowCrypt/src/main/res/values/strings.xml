@@ -663,4 +663,6 @@
         <item quantity="other">Drafts(%1$d)</item>
     </plurals>
     <string name="loading_attachments_please_wait">Loading attachments, please wait</string>
+    <string name="invalid_private_keys_removed">Invalid private keys removed</string>
+    <string name="warning_invalid_private_keys_removed">FlowCrypt removed private keys that were not protected by your pass phrase: %1$s. If you didn\'t add them yourself, their owner may be able to read encrypted messages that you sent while these keys were in the app. Please contact support.</string>
 </resources>

@@ -36,6 +36,9 @@ interface PubKeyDao : BaseDao<PublicKeyEntity> {
     fingerprint: String
   ): PublicKeyEntity?
 
+  @Query("DELETE FROM public_keys WHERE fingerprint IN (:fingerprints)")
+  suspend fun deleteByFingerprints(fingerprints: Collection<String>): Int
+
   @Query("SELECT * FROM public_keys WHERE _id = :id")
   fun getPublicKeyByIdFlow(id: Long): Flow<PublicKeyEntity?>
 

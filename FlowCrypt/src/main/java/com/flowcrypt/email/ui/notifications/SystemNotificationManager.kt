@@ -17,6 +17,7 @@ import com.flowcrypt.email.R
 import com.flowcrypt.email.api.retrofit.response.model.ClientConfiguration
 import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.ui.activity.MainActivity
+import com.flowcrypt.email.util.GeneralUtil
 
 /**
  * It's a manager which helps to show system notifications.
@@ -81,9 +82,41 @@ class SystemNotificationManager(context: Context) : CustomNotificationManager(co
     notify(groupName, groupId, builder.build())
   }
 
+  /**
+   * Notify the user that the app removed invalid private keys, because the owner of such a key
+   * could be able to read messages that were sent while the app used it.
+   */
+  fun showInvalidPrivateKeysRemovedNotification(email: String, fingerprints: List<String>) {
+    val pendingIntent = PendingIntent.getActivity(
+      context,
+      NOTIFICATION_ID_INVALID_PRIVATE_KEYS_REMOVED,
+      Intent(context, MainActivity::class.java),
+      PendingIntent.FLAG_IMMUTABLE
+    )
+    val text = context.getString(
+      R.string.warning_invalid_private_keys_removed,
+      fingerprints.joinToString { GeneralUtil.doSectionsInText(" ", it, 4) ?: it }
+    )
+
+    val builder = NotificationCompat.Builder(context, NotificationChannelManager.CHANNEL_ID_SYSTEM)
+      .setSmallIcon(android.R.drawable.stat_sys_warning)
+      .setContentTitle(context.getString(R.string.invalid_private_keys_removed))
+      .setContentText(text)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      .setContentIntent(pendingIntent)
+      .setAutoCancel(true)
+      .setGroup(GROUP_NAME_SYSTEM)
+      .setSubText(email)
+      .setDefaults(Notification.DEFAULT_ALL)
+
+    //the tag is unique for every account, so notifications don't replace each other
+    notify(email, NOTIFICATION_ID_INVALID_PRIVATE_KEYS_REMOVED, builder.build())
+  }
+
   companion object {
     const val GROUP_NAME_SYSTEM = BuildConfig.APPLICATION_ID + ".GENERAL"
     const val NOTIFICATIONS_GROUP_SYSTEM = -3
     const val NOTIFICATION_ID_PASSPHRASE_TOO_WEAK = 10000001
+    const val NOTIFICATION_ID_INVALID_PRIVATE_KEYS_REMOVED = 10000002
   }
 }

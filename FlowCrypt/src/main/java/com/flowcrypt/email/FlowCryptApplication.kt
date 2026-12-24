@@ -23,6 +23,7 @@ import com.flowcrypt.email.api.email.IMAPStoreManager
 import com.flowcrypt.email.api.email.MsgsCacheManager
 import com.flowcrypt.email.database.FlowCryptRoomDatabase
 import com.flowcrypt.email.database.entity.KeyEntity
+import com.flowcrypt.email.jetpack.workmanager.InvalidPrivateKeysCleanerWorker
 import com.flowcrypt.email.jetpack.workmanager.MsgsCacheCleanerWorker
 import com.flowcrypt.email.jetpack.workmanager.sync.SyncInboxWorker
 import com.flowcrypt.email.security.KeysStorageImpl
@@ -80,6 +81,7 @@ class FlowCryptApplication : Application(), Configuration.Provider {
     IMAPStoreManager.init(this)
     SyncInboxWorker.enqueuePeriodic(this)
     enqueueMsgsCacheCleanerWorker()
+    InvalidPrivateKeysCleanerWorker.enqueue(this)
     FlavorSettings.configure(this)
     clearGlideDiskCache()
     cleanCacheForPgpOnlyMode()
