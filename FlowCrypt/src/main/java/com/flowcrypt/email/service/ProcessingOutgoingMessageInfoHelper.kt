@@ -113,14 +113,10 @@ object ProcessingOutgoingMessageInfoHelper {
       pubKeys.addAll(SecurityUtils.getSenderPublicKeys(context, senderEmail))
     }
 
-    var cachedBytes = 0L
+    var remainingBytes = Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES
     for (attachmentInfo in outgoingMsgInfo.atts ?: emptyList()) {
       var uri: Uri?
       var name: String? = null
-      if (cachedBytes >= Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES) {
-        throw IOException("Attachment size limit exceeded")
-      }
-      val remainingBytes = Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES - cachedBytes
 
       val origFileUri = attachmentInfo.uri
       var originalFileInputStream: InputStream? = null
@@ -146,18 +142,18 @@ object ProcessingOutgoingMessageInfoHelper {
           )
         }
         try {
+          //the limit applies to the original data, because the encrypted data is always a bit larger
+          val limitedInputStream =
+            AttachmentSizeUtils.limitStream(originalFileInputStream, remainingBytes)
           encryptedTempFile.outputStream().use { fileOutput ->
-            val limitedOutput = AttachmentSizeUtils.limitOutputStream(fileOutput, remainingBytes)
             PgpEncryptAndOrSign.encryptAndOrSign(
-              srcInputStream = AttachmentSizeUtils.limitStream(
-                originalFileInputStream, remainingBytes
-              ),
-              destOutputStream = limitedOutput,
+              srcInputStream = limitedInputStream,
+              destOutputStream = fileOutput,
               pubKeys = requireNotNull(pubKeys),
               fileName = originalAttName,
             )
-            cachedBytes += limitedOutput.bytesWritten
           }
+          remainingBytes -= limitedInputStream.bytesRead
         } catch (e: Exception) {
           encryptedTempFile.delete()
           throw e
@@ -174,7 +170,7 @@ object ProcessingOutgoingMessageInfoHelper {
         AttachmentSizeUtils.copyToFileWithLimit(
           originalFileInputStream, cachedAtt, remainingBytes
         )
-        cachedBytes += cachedAtt.length()
+        remainingBytes -= cachedAtt.length()
         uri = Uri.fromFile(cachedAtt)
       }
 

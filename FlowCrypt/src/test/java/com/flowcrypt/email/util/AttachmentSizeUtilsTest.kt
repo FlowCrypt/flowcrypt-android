@@ -15,7 +15,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 
@@ -48,11 +47,23 @@ class AttachmentSizeUtilsTest {
   }
 
   @Test
-  fun rejectsExistingAttachmentWithNegativeReportedSize() {
-    val existing = listOf(AttachmentInfo(encodedSize = -1L))
-    val candidate = AttachmentInfo(encodedSize = 1024L)
+  fun ignoresUnknownSizeOfExistingAttachment() {
+    val existing = listOf(AttachmentInfo(encodedSize = -1L), AttachmentInfo(encodedSize = 1024L))
+    val limit = Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES
 
-    assertFalse(AttachmentSizeUtils.canAddAttachment(existing, candidate))
+    assertEquals(limit - 1024L, AttachmentSizeUtils.getRemainingBytes(existing))
+    assertTrue(AttachmentSizeUtils.canAddAttachment(existing, AttachmentInfo(encodedSize = 1L)))
+  }
+
+  @Test
+  fun remainingBytesAreNeverNegative() {
+    val existing = listOf(
+      AttachmentInfo(encodedSize = Long.MAX_VALUE),
+      AttachmentInfo(encodedSize = Long.MAX_VALUE)
+    )
+
+    assertEquals(0L, AttachmentSizeUtils.getRemainingBytes(existing))
+    assertFalse(AttachmentSizeUtils.canAddAttachment(existing, AttachmentInfo(encodedSize = 0L)))
   }
 
   @Test
@@ -176,12 +187,21 @@ class AttachmentSizeUtilsTest {
   }
 
   @Test
-  fun limitedOutputStreamRejectsWritesBeyondTheLimit() {
-    val output = ByteArrayOutputStream()
-    val limited = AttachmentSizeUtils.limitOutputStream(output, 1024L)
+  fun limitedInputStreamCountsReadAndSkippedBytes() {
+    val limited = AttachmentSizeUtils.limitStream(ByteArrayInputStream(ByteArray(1024)), 1024L)
 
-    assertThrows(IOException::class.java) { limited.write(ByteArray(2048)) }
-    assertEquals(0, output.size())
+    limited.read()
+    limited.read(ByteArray(100))
+    limited.skip(23)
+
+    assertEquals(124L, limited.bytesRead)
+  }
+
+  @Test
+  fun limitedInputStreamEnforcesLimitOnSkip() {
+    val limited = AttachmentSizeUtils.limitStream(ByteArrayInputStream(ByteArray(4096)), 1024L)
+
+    assertThrows(IOException::class.java) { limited.skip(2048) }
   }
 
   @Test

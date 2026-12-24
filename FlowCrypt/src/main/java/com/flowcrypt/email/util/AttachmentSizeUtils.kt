@@ -10,27 +10,30 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
 
 /**
  * Enforces the attachment size limit against untrusted provider metadata and actual streamed bytes.
  */
 object AttachmentSizeUtils {
-  private class LimitExceededException : IOException("Attachment size limit exceeded")
+  class LimitExceededException : IOException("Attachment size limit exceeded")
 
   /**
    * Content providers report their own attachment sizes. Compare them as [Long] values and
    * reject negative or oversized reports before they can defeat the size gate.
    */
   fun canAddAttachment(existing: List<AttachmentInfo>, candidate: AttachmentInfo?): Boolean {
-    val limit = Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES
     val newSize = candidate?.encodedSize ?: 0L
-    if (existing.any { it.encodedSize < 0L } || newSize < 0 || newSize >= limit) {
-      return false
-    }
+    return newSize >= 0L && newSize < getRemainingBytes(existing)
+  }
 
-    val existingSize = existing.sumOf { it.encodedSize.coerceIn(0L, limit) }.coerceAtMost(limit)
-    return existingSize + newSize < limit
+  /**
+   * Returns how many bytes can still be added to a message that has [existing] attachments.
+   * A negative size means that a mail server didn't report it. It is ignored here, because
+   * the actual bytes are checked on sending.
+   */
+  fun getRemainingBytes(existing: List<AttachmentInfo>): Long {
+    val limit = Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES
+    return limit - existing.sumOf { it.encodedSize.coerceIn(0L, limit) }.coerceAtMost(limit)
   }
 
   /**
@@ -69,85 +72,59 @@ object AttachmentSizeUtils {
   /**
    * Wraps a stream so that reading more than [maxBytes] fails instead of silently truncating.
    */
-  fun limitStream(input: InputStream, maxBytes: Long): InputStream {
-    return object : FilterInputStream(input) {
-      private var readBytes = 0L
-
-      private fun account(bytesRead: Int): Int {
-        if (bytesRead > 0) {
-          readBytes += bytesRead
-          if (readBytes > maxBytes) {
-            throw LimitExceededException()
-          }
-        }
-        return bytesRead
-      }
-
-      override fun read(): Int {
-        val value = super.read()
-        if (value >= 0) {
-          readBytes++
-          if (readBytes > maxBytes) {
-            throw LimitExceededException()
-          }
-        }
-        return value
-      }
-
-      override fun read(b: ByteArray): Int = read(b, 0, b.size)
-
-      override fun read(b: ByteArray, off: Int, len: Int): Int {
-        if (len == 0) {
-          return 0
-        }
-        val remaining = maxBytes - readBytes
-        if (remaining < 0) {
-          throw LimitExceededException()
-        }
-        // Ask for one byte beyond the limit so an oversized stream is detected
-        // without silently truncating it.
-        val allowed = remaining.coerceAtMost(len - 1L) + 1L
-        val read = super.read(b, off, allowed.toInt())
-        if (read == 0) {
-          throw IOException("Attachment stream made no progress")
-        }
-        return account(read)
-      }
-    }
+  fun limitStream(input: InputStream, maxBytes: Long): LimitedInputStream {
+    return LimitedInputStream(input, maxBytes)
   }
 
-  /**
-   * Wraps an output stream so encrypted attachments cannot exceed [maxBytes] on disk.
-   */
-  fun limitOutputStream(output: OutputStream, maxBytes: Long): LimitedOutputStream {
-    return LimitedOutputStream(output, maxBytes)
-  }
-
-  class LimitedOutputStream(
-    private val output: OutputStream,
+  class LimitedInputStream(
+    input: InputStream,
     private val maxBytes: Long
-  ) : OutputStream() {
-    var bytesWritten: Long = 0L
+  ) : FilterInputStream(input) {
+    var bytesRead: Long = 0L
       private set
 
-    override fun write(b: Int) {
-      write(byteArrayOf(b.toByte()), 0, 1)
+    override fun read(): Int {
+      val value = super.read()
+      if (value >= 0) {
+        account(1L)
+      }
+      return value
     }
 
-    override fun write(b: ByteArray, off: Int, len: Int) {
-      if (bytesWritten + len > maxBytes) {
+    override fun read(b: ByteArray): Int = read(b, 0, b.size)
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+      if (len == 0) {
+        return 0
+      }
+      val remaining = maxBytes - bytesRead
+      if (remaining < 0) {
         throw LimitExceededException()
       }
-      output.write(b, off, len)
-      bytesWritten += len
+      // Ask for one byte beyond the limit so an oversized stream is detected
+      // without silently truncating it.
+      val allowed = remaining.coerceAtMost(len - 1L) + 1L
+      val read = super.read(b, off, allowed.toInt())
+      if (read == 0) {
+        throw IOException("Attachment stream made no progress")
+      }
+      if (read > 0) {
+        account(read.toLong())
+      }
+      return read
     }
 
-    override fun flush() {
-      output.flush()
+    override fun skip(n: Long): Long {
+      val skipped = super.skip(n)
+      account(skipped)
+      return skipped
     }
 
-    override fun close() {
-      output.close()
+    private fun account(count: Long) {
+      bytesRead += count
+      if (bytesRead > maxBytes) {
+        throw LimitExceededException()
+      }
     }
   }
 }
