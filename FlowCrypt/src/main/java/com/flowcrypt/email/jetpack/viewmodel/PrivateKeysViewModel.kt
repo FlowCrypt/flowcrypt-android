@@ -468,7 +468,12 @@ class PrivateKeysViewModel(application: Application) : AccountViewModel(applicat
           fingerprintListOfDeleteCandidates.contains(it.fingerprint.lowercase())
         }
 
-        if (keys.size == allKeyEntitiesOfAccount.size) {
+        //the database can have invalid keys that the app doesn't use, so we skip them here
+        val hasRemainingKeys = keysStorage.getRawKeys().any {
+          it.fingerprint.lowercase() !in fingerprintListOfDeleteCandidates
+        }
+
+        if (!hasRemainingKeys) {
           throw IllegalArgumentException(context.getString(R.string.please_leave_at_least_one_key))
         }
 
