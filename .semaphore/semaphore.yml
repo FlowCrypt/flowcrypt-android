@@ -35,7 +35,19 @@ global_job_config:
       - checkout
       # init environment variables
       - export GRADLE_SUM=$(checksum build.gradle.kts)-$(checksum FlowCrypt/build.gradle.kts)
-      - export SDK_SUM=$(checksum ./script/ci-install-android-sdk.sh)
+      - |
+        compile_sdk=$(sed -nE 's/^extra\["compileSdkVersion"\] = ([0-9]+)$/\1/p' ext.gradle.kts)
+        build_tools=$(sed -nE 's/^extra\["buildToolsVersion"\] = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' ext.gradle.kts)
+        if [[ ! "$compile_sdk" =~ ^[0-9]+$ || ! "$build_tools" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "Unable to read the Android SDK versions from ext.gradle.kts" >&2
+          exit 1
+        fi
+        # Starting with API 37, the SDK package name includes the minor API level.
+        if (( compile_sdk >= 37 )); then
+          compile_sdk="$compile_sdk.0"
+        fi
+        export ANDROID_PLATFORM="android-$compile_sdk" ANDROID_BUILD_TOOLS="$build_tools"
+        export SDK_SUM=$(checksum ./script/ci-install-android-sdk.sh)-"$ANDROID_PLATFORM"-"$ANDROID_BUILD_TOOLS"
       - export APP_GRADLE_CACHE=project-gradle-cache-$GRADLE_SUM # project .gradle cache, per Gradle config hash
       - if [ "${INSTALL_EMULATOR:-1}" = "0" ]; then export ANDROID_SDK_CACHE=android-sdk-slim-$SDK_SUM; cache restore $ANDROID_SDK_CACHE; else export ANDROID_SDK_CACHE=android-sdk-full-$SDK_SUM; cache restore $ANDROID_SDK_CACHE,android-sdk-d839d0895100d9722fb794bbb9677f92,android-sdk-$SDK_SUM; fi
       # restore app caches
@@ -75,14 +87,19 @@ blocks:
 
             # store app cache
             - echo "Store the app cache"
-            - cache has_key $APP_GRADLE_CACHE || cache store $APP_GRADLE_CACHE .gradle
+            - cache has_key $APP_GRADLE_CACHE || cache store --cleanup-by ACCESS_TIME $APP_GRADLE_CACHE .gradle
 
             # clean and store global cache
             - echo "Store the global cache"
             - find ~/.gradle/caches/ -name "*.lock" -type f -delete # https://medium.com/cirruslabs/mastering-gradle-caching-and-incremental-builds-37eb1af7fcde
-            - cache has_key $ANDROID_SDK_CACHE || cache store $ANDROID_SDK_CACHE $ANDROID_HOME
-            - cache has_key gradle-wrapper || cache store gradle-wrapper ~/.gradle/wrapper
-            - cache has_key gradle-cache-$GRADLE_SUM || cache store gradle-cache-$GRADLE_SUM ~/.gradle/caches
+            - |
+              if ./script/ci-install-android-sdk.sh --verify-for-cache; then
+                cache has_key $ANDROID_SDK_CACHE || cache store --cleanup-by ACCESS_TIME $ANDROID_SDK_CACHE $ANDROID_HOME
+              else
+                echo "Skipping $ANDROID_SDK_CACHE store: Android SDK install is incomplete."
+              fi
+            - cache has_key gradle-wrapper || cache store --cleanup-by ACCESS_TIME gradle-wrapper ~/.gradle/wrapper
+            - cache has_key gradle-cache-$GRADLE_SUM || cache store --cleanup-by ACCESS_TIME gradle-cache-$GRADLE_SUM ~/.gradle/caches
 
   - name: 'Code Quality & Unit Tests'
     dependencies: [ ]
@@ -205,8 +222,13 @@ blocks:
             # export tests result if needed
             - ./script/ci-publish-test-results.sh
 
-            # store full android sdk cache if not present
-            - cache has_key $ANDROID_SDK_CACHE || cache store $ANDROID_SDK_CACHE $ANDROID_HOME || true
+            # store full android sdk cache only when installation completed
+            - |
+              if ./script/ci-install-android-sdk.sh --verify-for-cache; then
+                cache has_key $ANDROID_SDK_CACHE || cache store --cleanup-by ACCESS_TIME $ANDROID_SDK_CACHE $ANDROID_HOME || true
+              else
+                echo "Skipping $ANDROID_SDK_CACHE store: Android SDK install is incomplete."
+              fi
 
             # do additional actions if needed
             - ./script/ci-after-success-actions-for-instrumentation-tests.sh
