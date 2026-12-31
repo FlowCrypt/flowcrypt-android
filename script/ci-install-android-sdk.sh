@@ -5,17 +5,7 @@
 # Contributors: denbond7
 #
 
-set -euxo pipefail
-
-# -----------------------------
-# Ensure ~/.android/repositories.cfg exists
-# -----------------------------
-if [[ -d "$HOME/.android" ]]; then
-  echo "$HOME/.android already exists"
-else
-  mkdir -p "$HOME/.android"
-  touch "$HOME/.android/repositories.cfg"
-fi
+set -euo pipefail
 
 # -----------------------------
 # Android SDK location defaults
@@ -28,6 +18,76 @@ RUN_KVM_CHECK="${RUN_KVM_CHECK:-1}"
 ANDROID_PLATFORM="${ANDROID_PLATFORM:-android-36}"
 ANDROID_SYSTEM_IMAGE="${ANDROID_SYSTEM_IMAGE:-system-images;android-36;google_apis;x86_64}"
 ANDROID_BUILD_TOOLS="${ANDROID_BUILD_TOOLS:-}"
+
+SLIM_MARKER="$ANDROID_HOME/.ci-sdk-slim-ready"
+FULL_MARKER="$ANDROID_HOME/.ci-sdk-full-ready"
+SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+PLATFORM_DIR="$ANDROID_HOME/platforms/$ANDROID_PLATFORM"
+BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+SYSTEM_IMAGE_DIR="$ANDROID_HOME/${ANDROID_SYSTEM_IMAGE//;//}"
+
+sdk_files_present() {
+  local file
+  for file in "$@"; do
+    [[ -f "$file" && -s "$file" ]] || return 1
+  done
+}
+
+sdk_executables_present() {
+  sdk_files_present "$@" || return 1
+  local file
+  for file in "$@"; do
+    [[ -x "$file" ]] || return 1
+  done
+}
+
+platform_ready() {
+  sdk_files_present "$PLATFORM_DIR"/{android.jar,build.prop,framework.aidl,source.properties}
+}
+
+build_tools_ready() {
+  sdk_executables_present "$BUILD_TOOLS_DIR"/{aapt,aapt2,aidl,apksigner,dexdump,split-select,zipalign} &&
+    sdk_files_present "$BUILD_TOOLS_DIR"/{core-lambda-stubs.jar,lib/apksigner.jar,source.properties}
+}
+
+system_image_ready() {
+  sdk_files_present "$SYSTEM_IMAGE_DIR"/{source.properties,system.img,ramdisk.img}
+}
+
+verify_sdk_components() {
+  sdk_executables_present "$SDKMANAGER" || { echo "ERROR: Missing sdkmanager at $SDKMANAGER" >&2; return 1; }
+  platform_ready || { echo "ERROR: Incomplete Android platform $ANDROID_PLATFORM" >&2; return 1; }
+  sdk_executables_present "$ANDROID_HOME/platform-tools/adb" || { echo "ERROR: Missing platform-tools (adb)" >&2; return 1; }
+  if [[ -n "$ANDROID_BUILD_TOOLS" ]] && ! build_tools_ready; then
+    echo "ERROR: Incomplete build-tools $ANDROID_BUILD_TOOLS" >&2
+    return 1
+  fi
+  if [[ "$INSTALL_EMULATOR" != "0" ]]; then
+    sdk_executables_present "$ANDROID_HOME/emulator/emulator" ||
+      { echo "ERROR: Missing Android emulator binary" >&2; return 1; }
+    system_image_ready || { echo "ERROR: Incomplete system image $ANDROID_SYSTEM_IMAGE" >&2; return 1; }
+  fi
+}
+
+if [[ "${1:-}" == "--verify-for-cache" ]]; then
+  if [[ "$INSTALL_EMULATOR" == "0" ]]; then
+    [[ -f "$SLIM_MARKER" ]]
+  else
+    [[ -f "$FULL_MARKER" ]]
+  fi
+  verify_sdk_components
+  exit
+fi
+
+set -x
+# Restored markers describe a previous run. Only publish after this run completes.
+rm -f "$SLIM_MARKER" "$FULL_MARKER"
+
+ANDROID_USER_DIR="${ANDROID_USER_HOME:-$HOME/.android}"
+if [[ ! -d "$ANDROID_USER_DIR" ]]; then
+  mkdir -p "$ANDROID_USER_DIR"
+  touch "$ANDROID_USER_DIR/repositories.cfg"
+fi
 
 if [[ "$INSTALL_EMULATOR" == "0" ]]; then
   INSTALL_KVM_DEPS=0
@@ -116,20 +176,36 @@ if [[ "$RUN_KVM_CHECK" == "1" ]]; then
 fi
 
 # -----------------------------
-# Install SDK if ~/Android doesn't exist (as in your script)
+# Install or repair Android SDK components
 # -----------------------------
-if [[ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
-  if [[ "$INSTALL_EMULATOR" != "0" ]] && [[ ! -d "$ANDROID_HOME/system-images" ]]; then
-    echo "$ANDROID_HOME exists, but emulator components are missing. Installing emulator and system images..."
-    ("${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "emulator" | grep -v = || true)
-    if [[ -n "$ANDROID_SYSTEM_IMAGE" ]]; then
-      (echo "y" | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "${ANDROID_SYSTEM_IMAGE}" > /dev/null | grep -v = || true)
+run_sdkmanager() {
+  local max_attempts=3
+  local attempt=1
+  local input="${SDKMANAGER_INPUT:-$(printf 'y\n%.0s' {1..20})}"
+  local quiet="${SDKMANAGER_QUIET:-0}"
+
+  while (( attempt <= max_attempts )); do
+    local status=0
+    if [[ "$quiet" == "1" ]]; then
+      "$SDKMANAGER" "$@" <<< "$input" > /dev/null || status=$?
+    else
+      # sed exits 0 even when all lines are filtered out, preserving sdkmanager's exit status under pipefail.
+      "$SDKMANAGER" "$@" <<< "$input" | sed '/=/d' || status=$?
     fi
-  else
-    echo "$ANDROID_HOME already exists, skipping installation"
-  fi
-else
-  echo "$ANDROID_HOME does not exist, installing"
+    if (( status == 0 )); then
+      return 0
+    fi
+    if (( attempt == max_attempts )); then
+      echo "ERROR: sdkmanager failed after $max_attempts attempts (exit $status): $*" >&2
+      return "$status"
+    fi
+    echo "WARNING: sdkmanager attempt $attempt/$max_attempts failed (exit $status) for: $*. Retrying in 5s..." >&2
+    sleep 5
+    (( attempt++ ))
+  done
+}
+
+install_cmdline_tools() {
   mkdir -p "$ANDROID_HOME"
 
   # download, unpack and remove sdk archive
@@ -153,21 +229,62 @@ else
 
   cd "${SEMAPHORE_GIT_DIR:-$PWD}"
   rm -f "$SDK_ARCHIVE"
+}
 
-  # Install Android SDK
-  (echo "yes" | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null | grep -v = || true)
-  ( sleep 5; echo "y" ) | ("${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;${ANDROID_PLATFORM}" > /dev/null | grep -v = || true)
-  ("${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" | grep -v = || true)
-  if [[ "$INSTALL_EMULATOR" != "0" ]]; then
-    ("${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "emulator" | grep -v = || true)
-    if [[ -n "$ANDROID_SYSTEM_IMAGE" ]]; then
-      (echo "y" | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "${ANDROID_SYSTEM_IMAGE}" > /dev/null | grep -v = || true)
-    fi
+licenses_accepted=0
+accept_licenses_once() {
+  if (( licenses_accepted == 0 )); then
+    SDKMANAGER_INPUT="$(printf 'y\n%.0s' {1..100})" SDKMANAGER_QUIET=1 run_sdkmanager --licenses
+    licenses_accepted=1
   fi
-  if [[ -n "$ANDROID_BUILD_TOOLS" ]]; then
-    ("${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "build-tools;${ANDROID_BUILD_TOOLS}" | grep -v = || true)
+}
+
+repair_sdk_package() {
+  local package="$1"
+  local sdk_root package_dir
+  sdk_root="$(realpath -m -- "$ANDROID_HOME")"
+  package_dir="$(realpath -m -- "$2")"
+  if [[ "$package_dir" != "$sdk_root/"* ]]; then
+    echo "ERROR: SDK package directory is outside the SDK: $package_dir" >&2
+    return 1
+  fi
+  accept_licenses_once
+  # sdkmanager treats surviving package metadata as an installed package.
+  rm -f -- "$package_dir/package.xml" "$package_dir/source.properties"
+  run_sdkmanager "$package"
+}
+
+if ! sdk_executables_present "$SDKMANAGER"; then
+  echo "$ANDROID_HOME does not exist or lacks cmdline-tools, installing"
+  install_cmdline_tools
+fi
+
+if ! platform_ready; then
+  SDKMANAGER_QUIET=1 repair_sdk_package "platforms;$ANDROID_PLATFORM" "$PLATFORM_DIR"
+fi
+
+if ! sdk_executables_present "$ANDROID_HOME/platform-tools/adb"; then
+  repair_sdk_package "platform-tools" "$ANDROID_HOME/platform-tools"
+fi
+
+if [[ -n "$ANDROID_BUILD_TOOLS" ]] && ! build_tools_ready; then
+  repair_sdk_package "build-tools;$ANDROID_BUILD_TOOLS" "$BUILD_TOOLS_DIR"
+fi
+
+if [[ "$INSTALL_EMULATOR" != "0" ]]; then
+  if ! sdk_executables_present "$ANDROID_HOME/emulator/emulator"; then
+    repair_sdk_package "emulator" "$ANDROID_HOME/emulator"
+  fi
+  if ! system_image_ready; then
+    SDKMANAGER_QUIET=1 repair_sdk_package "$ANDROID_SYSTEM_IMAGE" "$SYSTEM_IMAGE_DIR"
   fi
 fi
 
+verify_sdk_components
+touch "$SLIM_MARKER"
+if [[ "$INSTALL_EMULATOR" != "0" ]]; then
+  touch "$FULL_MARKER"
+fi
+
 # Uncomment this for debug
-# "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --list
+# "$SDKMANAGER" --list

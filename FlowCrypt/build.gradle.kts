@@ -51,6 +51,7 @@ kotlin {
 
 android {
   compileSdk = rootProject.extra["compileSdkVersion"] as Int
+  buildToolsVersion = rootProject.extra["buildToolsVersion"] as String
   namespace = "com.flowcrypt.email"
 
   defaultConfig {
@@ -310,6 +311,13 @@ ksp {
   arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// The per-variant release tasks are registered in onVariants below. Their
+// providers are collected here so the aggregate tasks used by
+// script/prod-release.sh (checkReleaseBuildsSize, renameReleaseBuilds) can
+// depend on all of them.
+val releaseApkSizeCheckTasks = mutableListOf<TaskProvider<Task>>()
+val releaseBuildRenameTasks = mutableListOf<TaskProvider<Task>>()
+
 androidComponents {
 
   beforeVariants { variantBuilder ->
@@ -337,12 +345,13 @@ androidComponents {
     // APK output directory provider
     val apkDirProvider = variant.artifacts.get(SingleArtifact.APK)
 
-    fun listApks(): List<java.io.File> {
+    fun listApks(): List<File> {
       val dir = apkDirProvider.get().asFile
       return dir.walkTopDown().filter { it.isFile && it.extension == "apk" }.toList()
     }
 
-    val checkTask = tasks.register("check${cap}ApkSize") {
+    releaseApkSizeCheckTasks += tasks.register("check${cap}ApkSize") {
+      description = "Fails if a release APK exceeds the maximum expected size"
       doLast {
         val apks = listApks()
         if (apks.isEmpty()) {
@@ -361,7 +370,8 @@ androidComponents {
       }
     }
 
-    val renameTask = tasks.register("rename${cap}Builds") {
+    releaseBuildRenameTasks += tasks.register("rename${cap}Builds") {
+      description = "Renames release APKs with version code, version name, and timestamp"
       doLast {
         val apks = listApks()
         if (apks.isEmpty()) {
@@ -439,6 +449,7 @@ easylauncher {
 }
 
 tasks.register("checkCorrectBranch") {
+  description = "Fails if the current git branch is not master"
   val branchName = gitBranchName
   doLast {
     if (branchName.get() != "master") {
@@ -447,7 +458,18 @@ tasks.register("checkCorrectBranch") {
   }
 }
 
+tasks.register("checkReleaseBuildsSize") {
+  description = "Fails if any release APK exceeds the maximum expected size"
+  dependsOn(releaseApkSizeCheckTasks)
+}
+
+tasks.register("renameReleaseBuilds") {
+  description = "Renames all release APKs with version code, version name, and timestamp"
+  dependsOn(releaseBuildRenameTasks)
+}
+
 tasks.register<Copy>("copyReleaseApks") {
+  description = "Copies release APKs from the build directory to the root release folder"
   includeEmptyDirs = false
 
   into(
@@ -500,6 +522,11 @@ dependencies {
   androidTestImplementation("androidx.test:rules:1.7.0")
   androidTestImplementation("androidx.test.ext:junit-ktx:1.3.0")
   androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
+  // room-testing, work-testing, and mockwebserver are also declared in testImplementation
+  // below. That is not redundant: since AGP 9, androidTestImplementation no longer
+  // inherits from testImplementation, so both declarations are required. Removing one
+  // of the pairs breaks compilation of the other test source set. The IDE's
+  // "declared multiple times" warning on these lines is a false positive.
   androidTestImplementation("androidx.room:room-testing:2.8.5")
   androidTestImplementation("androidx.arch.core:core-testing:2.2.0")
   androidTestImplementation("androidx.work:work-testing:2.12.0")
@@ -561,7 +588,7 @@ dependencies {
   implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
 
   implementation("com.google.code.gson:gson:2.15.0")
-  implementation("com.google.api-client:google-api-client-android:2.9.3")
+  implementation("com.google.api-client:google-api-client-android:2.9.4")
   implementation("com.google.apis:google-api-services-gmail:v1-rev20251201-2.0.0")
   //ACRA needs the following dependency to use a custom report sender
   implementation("com.google.auto.service:auto-service-annotations:1.1.1")
@@ -569,13 +596,13 @@ dependencies {
   implementation("com.squareup.retrofit2:retrofit:3.0.0")
   implementation("com.squareup.retrofit2:converter-gson:3.0.0")
   implementation("com.squareup.retrofit2:converter-scalars:3.0.0")
-  implementation("com.squareup.okio:okio:3.18.2")
+  implementation("com.squareup.okio:okio:3.19.0")
   implementation("com.squareup.okhttp3:logging-interceptor:5.5.1")
 
   implementation("com.github.bumptech.glide:glide:5.0.10")
   implementation("com.nulab-inc:zxcvbn:1.9.0")
   implementation("com.burhanrashid52:photoeditor:3.1.1")
-  implementation("com.googlecode.owasp-java-html-sanitizer:owasp-java-html-sanitizer:20261110.1")
+  implementation("com.googlecode.owasp-java-html-sanitizer:owasp-java-html-sanitizer:20261223.1")
   implementation("com.sandinh:zbase32-commons-codec_2.12:1.0.0")
   implementation("org.bitbucket.b_c:jose4j:0.9.7")
   implementation("org.jsoup:jsoup:1.24.1")
