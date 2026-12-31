@@ -5,11 +5,9 @@
 
 package com.flowcrypt.email.api.email.model
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Parcelable
-import com.flowcrypt.email.api.email.EmailUtil
 import com.flowcrypt.email.extensions.android.content.getParcelableArrayListExtraViaExt
 import com.flowcrypt.email.extensions.android.content.getParcelableExtraViaExt
 import com.flowcrypt.email.util.RFC6068Parser
@@ -24,11 +22,13 @@ import kotlinx.parcelize.Parcelize
  *  * [Intent.ACTION_SEND_MULTIPLE]
  *
  *
+ * @property attachmentUris The shared URIs. They come from another app and are not checked here.
+ *
  * @author Denys Bondarenko
  */
 @Parcelize
 data class ExtraActionInfo(
-  val atts: List<AttachmentInfo> = emptyList(),
+  val attachmentUris: List<@JvmSuppressWildcards Uri> = emptyList(),
   val initializationData: InitializationData
 ) : Parcelable {
 
@@ -44,9 +44,8 @@ data class ExtraActionInfo(
      *
      * @param intent An incoming intent.
      */
-    fun parseExtraActionInfo(context: Context, intent: Intent): ExtraActionInfo? {
+    fun parseExtraActionInfo(intent: Intent): ExtraActionInfo? {
       var infoFromRFC6068Parser: ExtraActionInfo? = null
-      val attsList = ArrayList<AttachmentInfo>()
 
       //parse mailto: URI
       if (intent.action in listOf(Intent.ACTION_VIEW, Intent.ACTION_SENDTO)) {
@@ -55,24 +54,14 @@ data class ExtraActionInfo(
         } else return null
       }
 
-      when (intent.action) {
-        Intent.ACTION_VIEW, Intent.ACTION_SENDTO, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
-          if (Intent.ACTION_SEND == intent.action) {
-            val uri = intent.getParcelableExtraViaExt<Uri>(Intent.EXTRA_STREAM)
-            if (uri != null) {
-              val attachmentInfo = EmailUtil.getAttInfoFromUri(context, uri)
-              attachmentInfo?.let { attsList.add(attachmentInfo) }
-            }
-          } else {
-            val uriList = intent.getParcelableArrayListExtraViaExt<Parcelable>(Intent.EXTRA_STREAM)
-            if (uriList != null) {
-              for (parcelable in uriList) {
-                val uri = parcelable as Uri
-                val attachmentInfo = EmailUtil.getAttInfoFromUri(context, uri)
-                attachmentInfo?.let { attsList.add(attachmentInfo) }
-              }
-            }
-          }
+      val attachmentUris = when (intent.action) {
+        Intent.ACTION_SEND -> listOfNotNull(
+          intent.getParcelableExtraViaExt<Uri>(Intent.EXTRA_STREAM)
+        )
+
+        else -> {
+          intent.getParcelableArrayListExtraViaExt<Parcelable>(Intent.EXTRA_STREAM)
+            ?.filterIsInstance<Uri>() ?: emptyList()
         }
       }
 
@@ -90,7 +79,7 @@ data class ExtraActionInfo(
       val finalBcc = initializationData?.bccAddresses ?: getEmailList(Intent.EXTRA_BCC)
 
       return infoFromRFC6068Parser?.copy(
-        atts = attsList,
+        attachmentUris = attachmentUris,
         initializationData = infoFromRFC6068Parser.initializationData.copy(
           subject = finalSubject,
           body = finalBody,
@@ -99,7 +88,7 @@ data class ExtraActionInfo(
           bccAddresses = finalBcc
         )
       ) ?: ExtraActionInfo(
-        atts = attsList,
+        attachmentUris = attachmentUris,
         initializationData = InitializationData(
           subject = finalSubject,
           body = finalBody,

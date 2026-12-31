@@ -121,7 +121,7 @@ class LoadPrivateKeysViewModel(application: Application) : BaseAndroidViewModel(
                   continue
                 }
 
-                details.addAll(PgpKey.parseKeys(source = backup).pgpKeyDetailsList.map {
+                details.addAll(PgpKey.parseKeysFromEmailBackup(backup).map {
                   it.copy(
                     importInfo = (it.importInfo ?: PgpKeyRingDetails.ImportInfo()).copy(
                       importSourceType = KeyImportDetails.SourceType.EMAIL

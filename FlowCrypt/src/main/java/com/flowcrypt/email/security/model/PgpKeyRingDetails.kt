@@ -74,6 +74,20 @@ data class PgpKeyRingDetails(
     return mimeAddresses.joinToString { it.address }
   }
 
+  /**
+   * User IDs are written by the owner of the key, so they can contain anything. The result is safe
+   * to show: each user ID takes one line, and the size of the list is limited.
+   */
+  fun getUserIdsToDisplay(): List<String> {
+    return users.take(MAX_DISPLAYED_USER_IDS).map { userId ->
+      userId.filterNot {
+        it.isISOControl() || it.category in setOf(
+          CharCategory.FORMAT, CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR
+        )
+      }.take(MAX_DISPLAYED_USER_ID_LENGTH)
+    }
+  }
+
   fun getPrimaryInternetAddress(): InternetAddress? {
     return mimeAddresses.firstOrNull()
   }
@@ -205,6 +219,11 @@ data class PgpKeyRingDetails(
     result = 31 * result + (passphraseType?.hashCode() ?: 0)
     result = 31 * result + (importInfo?.hashCode() ?: 0)
     return result
+  }
+
+  companion object {
+    private const val MAX_DISPLAYED_USER_IDS = 5
+    private const val MAX_DISPLAYED_USER_ID_LENGTH = 100
   }
 
   @Parcelize

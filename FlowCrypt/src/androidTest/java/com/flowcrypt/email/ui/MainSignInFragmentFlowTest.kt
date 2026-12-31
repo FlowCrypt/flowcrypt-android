@@ -5,11 +5,13 @@
 
 package com.flowcrypt.email.ui
 
+import android.util.Base64
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.pressImeActionButton
 import androidx.test.espresso.action.ViewActions.replaceText
+import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.action.ViewActions.typeText
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
@@ -22,6 +24,7 @@ import androidx.test.filters.FlakyTest
 import androidx.test.filters.MediumTest
 import com.flowcrypt.email.R
 import com.flowcrypt.email.TestConstants
+import com.flowcrypt.email.api.email.EmailUtil
 import com.flowcrypt.email.api.retrofit.ApiHelper
 import com.flowcrypt.email.api.retrofit.response.api.ClientConfigurationResponse
 import com.flowcrypt.email.api.retrofit.response.api.EkmPrivateKeysResponse
@@ -38,6 +41,9 @@ import com.flowcrypt.email.rules.RetryRule
 import com.flowcrypt.email.rules.ScreenshotTestRule
 import com.flowcrypt.email.ui.activity.MainActivity
 import com.flowcrypt.email.ui.base.BaseSignTest
+import com.flowcrypt.email.util.AccountDaoManager
+import com.flowcrypt.email.util.GeneralUtil
+import com.flowcrypt.email.util.InvalidPrivateKeysGenerator
 import com.flowcrypt.email.util.PrivateKeysManager
 import com.flowcrypt.email.util.TestGeneralUtil
 import com.flowcrypt.email.util.exception.ApiException
@@ -46,7 +52,12 @@ import com.google.api.client.googleapis.json.GoogleJsonErrorContainer
 import com.google.api.client.json.Json
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.services.gmail.model.ListMessagesResponse
+import com.google.api.services.gmail.model.Message
 import com.google.gson.Gson
+import jakarta.mail.Session
+import jakarta.mail.internet.MimeMessage
+import jakarta.mail.internet.MimeMultipart
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
@@ -59,7 +70,10 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TestName
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -122,6 +136,16 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
                   }.toString()
                 )
 
+              q.startsWith("from:${EMAIL_SEVERAL_BACKUPS}") -> MockResponse()
+                .setResponseCode(HttpURLConnection.HTTP_OK)
+                .setBody(
+                  ListMessagesResponse().apply {
+                    factory = GsonFactory.getDefaultInstance()
+                    messages = BACKUPS.keys.map { Message().setId(it) }
+                    resultSizeEstimate = BACKUPS.size.toLong()
+                  }.toString()
+                )
+
               q.startsWith("from:${EMAIL_GMAIL}") ->
                 prepareMockResponseForPublicDomains(EMAIL_GMAIL)
 
@@ -130,6 +154,17 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
 
               else -> MockResponse().setResponseCode(HttpURLConnection.HTTP_NOT_FOUND)
             }
+          }
+
+          request.requestUrl?.encodedPath?.substringAfterLast("/") in BACKUPS -> {
+            val id = requireNotNull(request.requestUrl?.encodedPath?.substringAfterLast("/"))
+            return MockResponse().setResponseCode(HttpURLConnection.HTTP_OK).setBody(
+              Message().apply {
+                factory = GsonFactory.getDefaultInstance()
+                this.id = id
+                raw = genRawBackupMessage(BACKUPS.getValue(id))
+              }.toString()
+            )
           }
         }
 
@@ -391,6 +426,59 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
     checkIsSnackBarDisplayed(EMAIL_GOOGLEMAIL)
   }
 
+  /**
+   * An attacker can send a message that looks like a backup. The app must restore only the valid key
+   * and must not use the key of the attacker in any way.
+   */
+  @Test
+  fun testRestoreOnlyValidKeyWhenMailboxHasInvalidBackups() {
+    setupAndClickSignInButton(genMockGoogleSignInAccountJson(EMAIL_SEVERAL_BACKUPS))
+
+    waitUntilViewMatches(R.id.textViewKeysDetails, isDisplayed())
+    onView(withId(R.id.textViewSubTitle))
+      .check(matches(withText(getQuantityString(R.plurals.found_backup_of_your_account_key, 1))))
+    val fingerprint = requireNotNull(
+      GeneralUtil.doSectionsInText(" ", VALID_KEY.fingerprint, 4)
+    ).trim()
+    onView(withId(R.id.textViewKeysDetails)).check(
+      matches(
+        withText(
+          (listOf(getResString(R.string.fingerprint_of_key, fingerprint)) + VALID_KEY.users)
+            .joinToString("\n")
+        )
+      )
+    )
+
+    onView(withId(R.id.editTextKeyPassword))
+      .perform(scrollTo(), replaceText(TestConstants.DEFAULT_STRONG_PASSWORD), closeSoftKeyboard())
+    onView(withId(R.id.buttonPositiveAction)).perform(scrollTo(), click())
+
+    val keysDao = roomDatabase.keysDao()
+    waitUntil(TimeUnit.SECONDS.toMillis(20)) {
+      keysDao.getAllKeysByAccount(EMAIL_SEVERAL_BACKUPS).isNotEmpty()
+    }
+    assertEquals(
+      listOf(VALID_KEY.fingerprint),
+      keysDao.getAllKeysByAccount(EMAIL_SEVERAL_BACKUPS).map { it.fingerprint }
+    )
+    assertEquals(
+      setOf(VALID_KEY.fingerprint),
+      runBlocking { roomDatabase.pubKeyDao().getAllPublicKeys() }.map { it.fingerprint }.toSet()
+    )
+  }
+
+  private fun genRawBackupMessage(privateKey: String): String {
+    val message = MimeMessage(Session.getInstance(Properties())).apply {
+      setContent(
+        MimeMultipart(
+          EmailUtil.genBodyPartWithPrivateKey(AccountDaoManager.getDefaultAccountDao(), privateKey)
+        )
+      )
+    }
+    val bytes = ByteArrayOutputStream().also { message.writeTo(it) }.toByteArray()
+    return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP)
+  }
+
   private fun handleCheckIfFesIsAvailableAtCustomerFesUrl(gson: Gson): MockResponse {
     return when (testNameRule.methodName) {
       "testFailAttesterSubmit" -> {
@@ -565,7 +653,7 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
         )
       }
 
-      EMAIL_GMAIL, EMAIL_GOOGLEMAIL -> return successMockResponseForClientConfiguration(
+      EMAIL_GMAIL, EMAIL_GOOGLEMAIL, EMAIL_SEVERAL_BACKUPS -> return successMockResponseForClientConfiguration(
         gson = gson,
         clientConfiguration = ClientConfiguration()
       )
@@ -616,6 +704,22 @@ class MainSignInFragmentFlowTest : BaseSignTest() {
 
     private const val EMAIL_GMAIL = "gmail@gmail.com"
     private const val EMAIL_GOOGLEMAIL = "googlemail@googlemail.com"
+    private const val EMAIL_SEVERAL_BACKUPS = "several_backups@gmail.com"
+
+    private val VALID_KEY = PrivateKeysManager.getPgpKeyDetailsFromAssets(
+      "pgp/default@flowcrypt.test_fisrtKey_prv_strong.asc"
+    )
+    private val BACKUPS = mapOf(
+      "invalid_backup" to InvalidPrivateKeysGenerator.generateStub(
+        PrivateKeysManager.getPgpKeyDetailsFromAssets(
+          "pgp/default@flowcrypt.test_secondKey_prv_strong.asc"
+        )
+      ),
+      "unprotected_backup" to TestGeneralUtil.readFileFromAssetsAsString(
+        "pgp/unprotected@flowcrypt.test_prv.asc"
+      ),
+      "valid_backup" to requireNotNull(VALID_KEY.privateKey)
+    )
 
     private val ACCEPTED_FLAGS = listOf(
       ClientConfiguration.ConfigurationProperty.PRV_AUTOIMPORT_OR_AUTOGEN,

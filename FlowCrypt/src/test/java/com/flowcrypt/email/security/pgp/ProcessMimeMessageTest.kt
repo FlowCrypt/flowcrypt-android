@@ -865,6 +865,139 @@ class ProcessMimeMessageTest {
     checkRenderedBlock(block, listOf(RenderedBlock.normal(true, "PLAIN", htmlContent)))
   }
 
+  @Test
+  fun testInlineEncryptedBlockInsideSignedPartIsReportedAsEncrypted() {
+    assertEncryptedInsideSignedPart(
+      listOf(
+        "Content-Type: text/plain; charset=UTF-8",
+        "",
+        "Text before the encrypted block",
+        encryptForUser(ENCRYPTED_TEXT)
+      )
+    )
+  }
+
+  @Test
+  fun testPgpMimeEncryptedPartInsideSignedPartIsReportedAsEncrypted() {
+    assertEncryptedInsideSignedPart(
+      listOf(
+        "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\";" +
+            " boundary=\"encrypted\"",
+        "",
+        "--encrypted",
+        "Content-Type: application/pgp-encrypted",
+        "",
+        "Version: 1",
+        "--encrypted",
+        "Content-Type: application/octet-stream",
+        "",
+        encryptForUser(ENCRYPTED_TEXT),
+        "--encrypted--"
+      )
+    )
+  }
+
+  @Test
+  fun testEncryptedAlternativeInsideSignedPartIsReportedAsEncrypted() {
+    assertEncryptedInsideSignedPart(
+      listOf(
+        "Content-Type: multipart/alternative; boundary=\"alternative\"",
+        "",
+        "--alternative",
+        "Content-Type: text/plain; charset=UTF-8",
+        "",
+        encryptForUser(ENCRYPTED_TEXT),
+        "--alternative",
+        "Content-Type: text/html; charset=UTF-8",
+        "",
+        "<p>Html version</p>",
+        "--alternative--"
+      )
+    )
+  }
+
+  @Test
+  fun testContentOfDecryptErrorInsideAlternativeIsNotAddedToText() {
+    val messageForAnotherKey = PgpEncryptAndOrSign.encryptAndOrSignMsg(
+      msg = ENCRYPTED_TEXT,
+      pubKeys = listOf(generateSigningKey().toCertificate().toAsciiArmoredString())
+    ).trim()
+    val source = listOf(
+      "From: $SIGNER_USER_ID",
+      "To: default@flowcrypt.test",
+      "Subject: Decrypt error inside an alternative",
+      "MIME-Version: 1.0",
+      "Content-Type: multipart/alternative; boundary=\"alternative\"",
+      "",
+      "--alternative",
+      "Content-Type: text/plain; charset=UTF-8",
+      "",
+      "Text before the encrypted block",
+      messageForAnotherKey,
+      "--alternative",
+      "Content-Type: text/html; charset=UTF-8",
+      "",
+      "<p>Html version</p>",
+      "--alternative--"
+    )
+
+    val result = PgpMsg.processMimeMessage(
+      MimeMessage(
+        Session.getInstance(Properties()),
+        source.joinToString("\n").toInputStream()
+      ),
+      verificationPublicKeys = PGPPublicKeyRingCollection(emptyList()),
+      secretKeys = SECRET_KEYS,
+      protector = protector
+    )
+
+    assertEquals("Text before the encrypted block", result.text)
+  }
+
+  /**
+   * The signature doesn't match the content on purpose: the sender controls the wrapper,
+   * so it must not affect how the encrypted content inside is reported.
+   */
+  private fun assertEncryptedInsideSignedPart(signedPart: List<String>) {
+    val source = listOf(
+      "From: $SIGNER_USER_ID",
+      "To: default@flowcrypt.test",
+      "Subject: Encrypted content inside a signed part",
+      "MIME-Version: 1.0",
+      "Content-Type: multipart/signed; micalg=pgp-sha512;" +
+          " protocol=\"application/pgp-signature\"; boundary=\"signed\"",
+      "",
+      "--signed"
+    ) + signedPart + listOf(
+      "--signed",
+      "Content-Type: application/pgp-signature; name=\"signature.asc\"",
+      "",
+      clearSign(generateSigningKey()).substringAfter(SIGNED_TEXT).trim(),
+      "--signed--"
+    )
+
+    val result = PgpMsg.processMimeMessage(
+      MimeMessage(
+        Session.getInstance(Properties()),
+        source.joinToString("\n").toInputStream()
+      ),
+      verificationPublicKeys = PGPPublicKeyRingCollection(emptyList()),
+      secretKeys = SECRET_KEYS,
+      protector = protector
+    )
+
+    assertTrue(result.text, result.text.contains(ENCRYPTED_TEXT))
+    assertTrue(result.verificationResult.hasEncryptedParts)
+    assertTrue(result.verificationResult.hasSignedParts)
+  }
+
+  private fun encryptForUser(text: String) = PgpEncryptAndOrSign.encryptAndOrSignMsg(
+    msg = text,
+    pubKeys = listOf(
+      TestUtil.readResourceAsString("pgp/keys/default@flowcrypt.test_fisrtKey_pub.asc")
+    )
+  ).trim()
+
   /**
    * Keys and signatures are generated for each test, so every timeline is defined relative to the
    * current time: the key is created [KEY_CREATED_DAYS_AGO] and signs [SIGNED_DAYS_AGO], which lets
@@ -1027,6 +1160,7 @@ class ProcessMimeMessageTest {
     private const val TEXT_SPECIAL_CHARS = "> special <tag> & other\n> second line"
     private const val SIGNER_USER_ID = "sender@flowcrypt.test"
     private const val SIGNED_TEXT = "It's a clear-signed message"
+    private const val ENCRYPTED_TEXT = "Text that only the user can decrypt"
     private const val KEY_CREATED_DAYS_AGO = 10L
     private const val KEY_EXPIRATION_SET_DAYS_AGO = 7L
     private const val KEY_EXPIRED_DAYS_AGO = 5L

@@ -8,6 +8,7 @@ package com.flowcrypt.email.security.pgp
 import com.flowcrypt.email.core.msg.RawBlockParser
 import com.flowcrypt.email.extensions.kotlin.toInputStream
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.armor
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasValidSecretKeyMaterial
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.toPgpKeyRingDetails
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import kotlinx.coroutines.Dispatchers
@@ -182,8 +183,18 @@ object PgpKey {
   suspend fun parsePrivateKeys(source: String): List<PgpKeyRingDetails> =
     withContext(Dispatchers.IO) {
       parseKeys(source = source, throwExceptionIfUnknownSource = false).pgpKeyRingCollection
-        .pgpSecretKeyRingCollection.map { it.toPgpKeyRingDetails() }
+        .pgpSecretKeyRingCollection.keyRings.asSequence()
+        .filter { it.hasValidSecretKeyMaterial() }
+        .map { it.toPgpKeyRingDetails() }
+        .toList()
     }
+
+  /**
+   * Parse private keys from a backup that was found in the mailbox. Anyone can send such a message,
+   * so unprotected keys are skipped: a pass phrase can't prove that they belong to the user.
+   */
+  fun parseKeysFromEmailBackup(source: String): List<PgpKeyRingDetails> =
+    parseKeys(source = source).pgpKeyDetailsList.filter { it.isPrivate && !it.isFullyDecrypted }
 
   private fun encryptKey(key: PGPSecretKeyRing, passphrase: Passphrase): PGPSecretKeyRing {
     return PGPainless.modifyKeyRing(key)
@@ -226,18 +237,20 @@ object PgpKey {
           pgpKeyRingCollection.pgpPublicKeyRingCollection.keyRings.asSequence().toList()
 
     val pgpKeyDetailsList =
-      getAllKeys().mapNotNull {
-        try {
-          it.toPgpKeyRingDetails(hideArmorMeta = hideArmorMeta)
-        } catch (e: Exception) {
-          e.printStackTrace()
-          if (skipErrors) {
-            null
-          } else {
-            throw e
+      getAllKeys()
+        .filterNot { it is PGPSecretKeyRing && !it.hasValidSecretKeyMaterial() }
+        .mapNotNull {
+          try {
+            it.toPgpKeyRingDetails(hideArmorMeta = hideArmorMeta)
+          } catch (e: Exception) {
+            e.printStackTrace()
+            if (skipErrors) {
+              null
+            } else {
+              throw e
+            }
           }
         }
-      }
   }
 
   // Restored here some previous code. Not sure if PGPainless can help with this.

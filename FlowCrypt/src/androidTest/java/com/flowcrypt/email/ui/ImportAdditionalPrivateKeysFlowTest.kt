@@ -10,6 +10,7 @@ import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.rules.activityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
@@ -27,6 +28,8 @@ import com.flowcrypt.email.rules.RetryRule
 import com.flowcrypt.email.rules.ScreenshotTestRule
 import com.flowcrypt.email.ui.activity.MainActivity
 import com.flowcrypt.email.ui.activity.fragment.ImportAdditionalPrivateKeysFragmentArgs
+import com.flowcrypt.email.util.InvalidPrivateKeysGenerator
+import com.flowcrypt.email.util.PrivateKeysManager
 import com.flowcrypt.email.util.TestGeneralUtil
 import org.junit.Rule
 import org.junit.Test
@@ -83,5 +86,35 @@ class ImportAdditionalPrivateKeysFlowTest : BaseTest() {
     onView(withId(R.id.editTextKeyPassword))
       .check(matches(isDisplayed()))
       .perform(click())
+  }
+
+  @Test
+  fun testRejectInvalidPrivateKeysFromClipboard() {
+    val foreignKey = PrivateKeysManager.getPgpKeyDetailsFromAssets(
+      "pgp/default@flowcrypt.test_fisrtKey_prv_strong.asc"
+    )
+    val invalidKeys = listOf(
+      InvalidPrivateKeysGenerator.generateStub(foreignKey),
+      InvalidPrivateKeysGenerator.generateKeyWithFakeProtection(
+        foreignKey, TestConstants.DEFAULT_STRONG_PASSWORD
+      )
+    )
+
+    for (invalidKey in invalidKeys) {
+      addTextToClipboard("private key", invalidKey)
+      waitForObjectWithText(
+        getResString(R.string.load_from_clipboard), TimeUnit.SECONDS.toMillis(10)
+      )
+      onView(withId(R.id.buttonLoadFromClipboard))
+        .perform(click())
+
+      val errorMsg =
+        getResString(R.string.file_has_wrong_pgp_structure, getResString(R.string.private_))
+      waitForObjectWithText(errorMsg, TimeUnit.SECONDS.toMillis(10))
+      onView(withText(errorMsg))
+        .check(matches(isDisplayed()))
+      onView(withText(R.string.cancel))
+        .perform(click())
+    }
   }
 }

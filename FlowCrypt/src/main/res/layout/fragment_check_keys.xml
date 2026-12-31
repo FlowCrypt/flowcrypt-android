@@ -55,6 +55,21 @@
 
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/textViewKeysDetails"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/default_margin_content"
+            android:textColor="?attr/colorOnSurface"
+            android:textIsSelectable="true"
+            android:textSize="@dimen/default_text_size_regular"
+            android:visibility="gone"
+            app:layout_constraintEnd_toStartOf="@+id/guidelineRight"
+            app:layout_constraintStart_toStartOf="@+id/guidelineLeft"
+            app:layout_constraintTop_toBottomOf="@+id/layoutSubTitle"
+            tools:text="Fingerprint: 1111 2222\nUser &lt;user@flowcrypt.test&gt;"
+            tools:visibility="visible" />
+
         <ProgressBar
             android:id="@+id/progressBar"
             style="?android:attr/progressBarStyle"
@@ -66,7 +81,7 @@
             app:layout_constraintBottom_toTopOf="@+id/layoutPasswordHint"
             app:layout_constraintEnd_toStartOf="@+id/guidelineRight"
             app:layout_constraintStart_toStartOf="@+id/guidelineLeft"
-            app:layout_constraintTop_toBottomOf="@+id/layoutSubTitle"
+            app:layout_constraintTop_toBottomOf="@+id/textViewKeysDetails"
             tools:visibility="visible" />
 
         <LinearLayout
@@ -79,7 +94,7 @@
             android:paddingEnd="@dimen/default_four_dip"
             app:layout_constraintEnd_toStartOf="@+id/guidelineRight"
             app:layout_constraintStart_toStartOf="@+id/guidelineLeft"
-            app:layout_constraintTop_toBottomOf="@+id/layoutSubTitle">
+            app:layout_constraintTop_toBottomOf="@+id/textViewKeysDetails">
 
             <TextView
                 style="@style/TextAppearance.Design.Hint"

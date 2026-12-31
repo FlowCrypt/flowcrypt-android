@@ -15,6 +15,7 @@ import com.flowcrypt.email.database.FlowCryptRoomDatabase
 import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.KeyEntity
 import com.flowcrypt.email.extensions.kotlin.asInternetAddresses
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasValidSecretKeyMaterial
 import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.toPgpKeyRingDetails
 import com.flowcrypt.email.extensions.org.pgpainless.key.info.usableForEncryption
 import com.flowcrypt.email.model.KeysStorage
@@ -22,9 +23,13 @@ import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import com.flowcrypt.email.security.pgp.PgpDecryptAndOrVerify
 import com.flowcrypt.email.security.pgp.PgpKey
 import com.flowcrypt.email.util.exception.DecryptionException
+import com.flowcrypt.email.util.exception.ExceptionUtil
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import org.bouncycastle.bcpg.KeyIdentifier
 import org.bouncycastle.openpgp.PGPException
+import org.bouncycastle.openpgp.PGPRuntimeOperationException
 import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
 import org.pgpainless.key.OpenPgpV4Fingerprint
@@ -34,6 +39,7 @@ import org.pgpainless.key.protection.PasswordBasedSecretKeyRingProtector
 import org.pgpainless.key.protection.SecretKeyRingProtector
 import org.pgpainless.key.protection.passphrase_provider.SecretKeyPassphraseProvider
 import org.pgpainless.util.Passphrase
+import java.io.IOException
 import java.time.Instant
 import java.util.TreeMap
 import java.util.concurrent.TimeUnit
@@ -58,11 +64,13 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
 
   private val keysLiveData = encryptedKeysLiveData.switchMap { list ->
     liveData {
-      emit(list.map {
-        it.copy(
-          privateKey = KeyStoreCryptoManager.decryptSuspend(it.privateKeyAsString).toByteArray(),
-          storedPassphrase = KeyStoreCryptoManager.decryptSuspend(it.storedPassphrase)
-        )
+      emit(withContext(Dispatchers.IO) {
+        list.map {
+          it.copy(
+            privateKey = KeyStoreCryptoManager.decryptSuspend(it.privateKeyAsString).toByteArray(),
+            storedPassphrase = KeyStoreCryptoManager.decryptSuspend(it.storedPassphrase)
+          )
+        }.filter { it.hasValidSecretKeyMaterial() }
       })
     }
   }
@@ -73,7 +81,9 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
         keyEntity.privateKeyAsString
       }
       val pgpKeyRingCollection = PgpKey.parseKeysRaw(combinedSource)
-      val keys = pgpKeyRingCollection.pgpSecretKeyRingCollection.keyRings.asSequence().toList()
+      val keys = pgpKeyRingCollection.pgpSecretKeyRingCollection.keyRings.asSequence()
+        .filter { it.hasValidSecretKeyMaterial() }
+        .toList()
       emit(keys)
     }
   }
@@ -88,6 +98,20 @@ class KeysStorageImpl private constructor(context: Context) : KeysStorage {
 
   override fun getRawKeys(): List<KeyEntity> {
     return keysLiveData.value ?: emptyList()
+  }
+
+  private fun KeyEntity.hasValidSecretKeyMaterial(): Boolean = try {
+    PgpKey.parseKeysRaw(privateKeyAsString).pgpSecretKeyRingCollection.keyRings.asSequence()
+      .any { it.hasValidSecretKeyMaterial() }
+  } catch (e: IOException) {
+    ExceptionUtil.handleError(e)
+    false
+  } catch (e: PGPException) {
+    ExceptionUtil.handleError(e)
+    false
+  } catch (e: PGPRuntimeOperationException) {
+    ExceptionUtil.handleError(e)
+    false
   }
 
   override fun getPGPSecretKeyRings(): List<PGPSecretKeyRing> {

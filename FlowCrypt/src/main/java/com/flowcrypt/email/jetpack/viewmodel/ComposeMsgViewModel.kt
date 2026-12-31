@@ -19,12 +19,18 @@ import com.flowcrypt.email.database.entity.RecipientEntity
 import com.flowcrypt.email.extensions.kotlin.isValidEmail
 import com.flowcrypt.email.model.MessageEncryptionType
 import com.flowcrypt.email.ui.adapter.RecipientChipRecyclerViewAdapter.RecipientItem
+import com.flowcrypt.email.util.AttachmentSizeUtils
 import com.flowcrypt.email.util.RecipientLookUpManager
+import com.flowcrypt.email.util.SharedAttachmentsLoader
 import jakarta.mail.Message
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -106,15 +112,11 @@ class ComposeMsgViewModel(isCandidateToEncrypt: Boolean, application: Applicatio
   val hasAttachmentsWittForeignExternalStorageUri: Boolean
     get() {
       val context: Context = getApplication()
-      val draftsCacheDirUri = Uri.fromFile(File(context.cacheDir, Constants.DRAFT_CACHE_DIR))
+      val draftsCacheDir = File(context.cacheDir, Constants.DRAFT_CACHE_DIR).canonicalFile
 
       return attachmentsStateFlow.value.any {
-        val parentUri = it.uri?.buildUpon()?.path(
-          it.uri.path?.dropLast(it.uri.lastPathSegment?.length?.plus(1) ?: 0)
-        )?.build()
-
         ContentResolver.SCHEME_FILE.equals(it.uri?.scheme, ignoreCase = true)
-            && parentUri != draftsCacheDirUri
+            && !File(it.uri?.path ?: "").canonicalFile.startsWith(draftsCacheDir)
       }
     }
 
@@ -128,6 +130,19 @@ class ComposeMsgViewModel(isCandidateToEncrypt: Boolean, application: Applicatio
   val attachmentsStateFlow: StateFlow<List<AttachmentInfo>> =
     attachmentsMutableStateFlow.asStateFlow()
 
+  private var sharedAttachmentUris: List<Uri> = emptyList()
+  private var sharedAttachmentsJob: Job? = null
+  private val sharedAttachmentsLoadingMutableStateFlow: MutableStateFlow<Boolean> =
+    MutableStateFlow(false)
+  val sharedAttachmentsLoadingStateFlow: StateFlow<Boolean> =
+    sharedAttachmentsLoadingMutableStateFlow.asStateFlow()
+
+  //attachments can be rejected before the UI starts collecting, so the results must be buffered
+  private val rejectedSharedAttachmentsChannel =
+    Channel<SharedAttachmentsLoader.Result>(Channel.UNLIMITED)
+  val rejectedSharedAttachmentsFlow: Flow<SharedAttachmentsLoader.Result> =
+    rejectedSharedAttachmentsChannel.receiveAsFlow()
+
   private val initSignatureMutableStateFlow: MutableStateFlow<Result<AccountEntity?>> =
     MutableStateFlow(Result.none())
   val initSignatureStateFlow: StateFlow<Result<AccountEntity?>> =
@@ -139,6 +154,57 @@ class ComposeMsgViewModel(isCandidateToEncrypt: Boolean, application: Applicatio
         addAll(attachments)
       }
     }
+  }
+
+  /**
+   * Copy attachments shared by another app and add them to the message. The same [uris] are loaded
+   * only once, because a recreated activity asks for them again.
+   */
+  fun loadSharedAttachments(uris: List<Uri>) {
+    if (uris == sharedAttachmentUris) return
+    sharedAttachmentUris = uris
+    cancelSharedAttachmentsLoading()
+    if (uris.isEmpty()) return
+
+    sharedAttachmentsLoadingMutableStateFlow.value = true
+    sharedAttachmentsJob = viewModelScope.launch {
+      val reportedResults = mutableSetOf<SharedAttachmentsLoader.Result>()
+      for (uri in uris) {
+        val result = addIfWithinSizeLimit(
+          SharedAttachmentsLoader.load(getApplication(), uri, attachmentsStateFlow.value)
+        )
+        if (result !is SharedAttachmentsLoader.Result.Loaded && reportedResults.add(result)) {
+          rejectedSharedAttachmentsChannel.send(result)
+        }
+      }
+      sharedAttachmentsLoadingMutableStateFlow.value = false
+    }
+  }
+
+  /**
+   * The user can add other attachments during the loading, so the limit has to be checked again.
+   */
+  private fun addIfWithinSizeLimit(
+    result: SharedAttachmentsLoader.Result
+  ): SharedAttachmentsLoader.Result {
+    if (result !is SharedAttachmentsLoader.Result.Loaded) return result
+
+    val existingAttachments = attachmentsStateFlow.value
+    return if (AttachmentSizeUtils.canAddAttachment(existingAttachments, result.attachmentInfo)) {
+      addAttachments(listOf(result.attachmentInfo))
+      result
+    } else {
+      SharedAttachmentsLoader.deleteCopy(result)
+      SharedAttachmentsLoader.Result.SizeLimitExceeded
+    }
+  }
+
+  /**
+   * Doesn't wait for the running call to the content provider, because it may never return.
+   */
+  fun cancelSharedAttachmentsLoading() {
+    sharedAttachmentsJob?.cancel()
+    sharedAttachmentsLoadingMutableStateFlow.value = false
   }
 
   fun initSignature() {

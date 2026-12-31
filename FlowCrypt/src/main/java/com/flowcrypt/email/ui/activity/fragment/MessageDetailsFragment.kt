@@ -769,7 +769,8 @@ class MessageDetailsFragment : BaseFragment<FragmentMessageDetailsBinding>(), Pr
         MessageState.ERROR_SENDING_FAILED,
         MessageState.ERROR_PRIVATE_KEY_NOT_FOUND,
         MessageState.ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER,
-        MessageState.ERROR_PASSWORD_PROTECTED -> getString(R.string.an_error_has_occurred)
+        MessageState.ERROR_PASSWORD_PROTECTED,
+        MessageState.ERROR_ENCRYPTED_FOR_INVALID_KEY -> getString(R.string.an_error_has_occurred)
 
         else -> null
       }
