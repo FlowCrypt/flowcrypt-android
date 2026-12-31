@@ -51,6 +51,7 @@ kotlin {
 
 android {
   compileSdk = rootProject.extra["compileSdkVersion"] as Int
+  buildToolsVersion = rootProject.extra["buildToolsVersion"] as String
   namespace = "com.flowcrypt.email"
 
   defaultConfig {
