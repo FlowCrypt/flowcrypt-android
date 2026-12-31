@@ -7,12 +7,23 @@ package com.flowcrypt.email.security.pgp
 
 import com.flowcrypt.email.BuildConfig
 import com.flowcrypt.email.FlowCryptApplication
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.armor
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.hasValidSecretKeyMaterial
+import com.flowcrypt.email.extensions.org.bouncycastle.openpgp.toPgpKeyRingDetails
 import com.flowcrypt.email.security.model.Algo
 import com.flowcrypt.email.security.model.KeyId
 import com.flowcrypt.email.security.model.PgpKeyRingDetails
 import com.flowcrypt.email.util.TestUtil
+import kotlinx.coroutines.runBlocking
+import org.bouncycastle.bcpg.BCPGInputStream
+import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.bcpg.S2K
+import org.bouncycastle.bcpg.SecretKeyPacket
+import org.bouncycastle.bcpg.SecretSubkeyPacket
+import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPException
 import org.bouncycastle.openpgp.PGPPublicKeyRing
+import org.bouncycastle.openpgp.PGPSecretKey
 import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +52,47 @@ class PgpKeyTest {
     private fun loadPublicKey(keyFile: String): PGPPublicKeyRing? {
       return PGPainless.getInstance().readKey()
         .parseCertificate((TestUtil.readResourceAsString("pgp/keys/$keyFile"))).pgpPublicKeyRing
+    }
+
+    private fun makeAllDummySecretKeyRing(original: PGPSecretKeyRing): PGPSecretKeyRing {
+      val dummyS2K = S2K.gnuDummyS2K(S2K.GNUDummyParams.noPrivateKey())
+      val keys = mutableListOf<PGPSecretKey>()
+      val iterator = original.secretKeys
+      while (iterator.hasNext()) {
+        val secretKey = iterator.next()
+        val publicKey = secretKey.publicKey
+        val publicKeyPacket = publicKey.publicKeyPacket
+        val secretKeyPacket = if (secretKey.isMasterKey) {
+          SecretKeyPacket(publicKeyPacket, 0, 255, dummyS2K, null, null)
+        } else {
+          SecretSubkeyPacket(publicKeyPacket, 0, 255, dummyS2K, null, null)
+        }
+        keys.add(PGPSecretKey(secretKeyPacket, publicKey))
+      }
+      return PGPSecretKeyRing(keys)
+    }
+
+    /**
+     * Mark unencrypted secret keys as protected with a pass phrase, but use the NULL cipher.
+     */
+    private fun makeSecretKeyRingWithFakeProtection(
+      unprotected: PGPSecretKeyRing,
+      s2kUsage: Int
+    ): PGPSecretKeyRing {
+      val s2k = S2K(HashAlgorithmTags.SHA256, ByteArray(8) { 7 }, 0x60)
+      return PGPSecretKeyRing(unprotected.secretKeys.asSequence().map { secretKey ->
+        val sourcePacket =
+          BCPGInputStream(secretKey.encoded.inputStream()).readPacket() as SecretKeyPacket
+        val publicKeyPacket = secretKey.publicKey.publicKeyPacket
+        val cipher = SymmetricKeyAlgorithmTags.NULL
+        val iv = ByteArray(8)
+        val packet = if (secretKey.isMasterKey) {
+          SecretKeyPacket(publicKeyPacket, cipher, s2kUsage, s2k, iv, sourcePacket.secretKeyData)
+        } else {
+          SecretSubkeyPacket(publicKeyPacket, cipher, s2kUsage, s2k, iv, sourcePacket.secretKeyData)
+        }
+        PGPSecretKey(packet, secretKey.publicKey)
+      }.toList())
     }
   }
 
@@ -147,6 +199,116 @@ class PgpKeyTest {
     val passphrase = Passphrase.fromPassword("password12345678")
     val decryptedSecretKeyRing = PgpKey.decryptKey(requireNotNull(secretKeyRing), passphrase)
     assertEquals(expectedFingerprint, OpenPgpV4Fingerprint(decryptedSecretKeyRing.publicKey))
+  }
+
+  @Test
+  fun testRejectsSecretKeyRingWithOnlyDummySecretPackets() {
+    val original = requireNotNull(
+      loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
+    )
+    val dummyRing = makeAllDummySecretKeyRing(original)
+
+    assertFalse(dummyRing.hasValidSecretKeyMaterial())
+    assertThrows(PGPException::class.java) {
+      dummyRing.toPgpKeyRingDetails()
+    }
+    assertTrue(PgpKey.parseKeys(source = dummyRing.armor()).pgpKeyDetailsList.isEmpty())
+  }
+
+  @Test
+  fun testParseKeysSkipsDummyOnlySecretKeyRingAndKeepsValidKeys() {
+    val original = requireNotNull(
+      loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
+    )
+    val dummyRing = makeAllDummySecretKeyRing(original)
+    val validKey = TestUtil.readResourceAsString(
+      "pgp/keys/default@flowcrypt.test_fisrtKey_prv_default.asc"
+    )
+
+    val parsed = PgpKey.parseKeys(source = dummyRing.armor() + "\n" + validKey).pgpKeyDetailsList
+
+    assertEquals(1, parsed.size)
+    assertTrue(parsed.single().isPrivate)
+  }
+
+  @Test
+  fun testParsePrivateKeysSkipsDummyOnlySecretKeyRing() = runBlocking {
+    val original = requireNotNull(
+      loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
+    )
+    val dummyRing = makeAllDummySecretKeyRing(original)
+
+    assertTrue(PgpKey.parsePrivateKeys(dummyRing.armor()).isEmpty())
+  }
+
+  @Test
+  fun testAcceptsSecretKeyRingWithRealSubkeyAndDummyPrimary() {
+    val secretKeyRing = requireNotNull(
+      loadSecretKey("issue-1296-0xA96B4C55A800DB83.secret-subkeys.gpg-key")
+    )
+
+    assertTrue(secretKeyRing.hasValidSecretKeyMaterial())
+    val details = secretKeyRing.toPgpKeyRingDetails()
+    assertTrue(details.isPrivate)
+    assertTrue(details.isFullyEncrypted)
+    assertFalse(details.isFullyDecrypted)
+  }
+
+  @Test
+  fun testParseKeysFromEmailBackupReturnsOnlyProtectedPrivateKeys() = runBlocking {
+    val passphrase = "some strong pass phrase"
+    val protectedKey = PgpKey.create(email = "user@flowcrypt.test", passphrase = passphrase)
+    val unprotectedKey = PgpKey.decryptKey(
+      PgpKey.create(email = "user@flowcrypt.test", passphrase = passphrase),
+      Passphrase.fromPassword(passphrase)
+    )
+    val publicKey = protectedKey.toPgpKeyRingDetails().publicKey
+
+    assertEquals(
+      listOf(OpenPgpV4Fingerprint(protectedKey).toString()),
+      PgpKey.parseKeysFromEmailBackup(protectedKey.armor()).map { it.fingerprint }
+    )
+    assertTrue(PgpKey.parseKeysFromEmailBackup(unprotectedKey.armor()).isEmpty())
+    assertTrue(PgpKey.parseKeysFromEmailBackup(publicKey).isEmpty())
+  }
+
+  @Suppress("DEPRECATION") //old keys can still use USAGE_CHECKSUM, so an attacker can use it too
+  @Test
+  fun testRejectsSecretKeyRingThatAnyPassphraseUnlocks() = runBlocking {
+    val passphrase = "some strong pass phrase"
+    val protectedKey = PgpKey.create(email = "user@flowcrypt.test", passphrase = passphrase)
+    val unprotectedKey = PgpKey.decryptKey(protectedKey, Passphrase.fromPassword(passphrase))
+
+    for (s2kUsage in listOf(SecretKeyPacket.USAGE_CHECKSUM, SecretKeyPacket.USAGE_SHA1)) {
+      val armored = makeSecretKeyRingWithFakeProtection(unprotectedKey, s2kUsage).armor()
+      val parsedRing = PgpKey.parseKeysRaw(armored).pgpSecretKeyRingCollection.first()
+
+      //the pass phrase check can't detect such a key
+      PgpKey.checkSecretKeyIntegrity(armored, Passphrase.fromPassword("wrong pass phrase"))
+
+      assertFalse(parsedRing.hasValidSecretKeyMaterial())
+      assertThrows(PGPException::class.java) { parsedRing.toPgpKeyRingDetails() }
+      assertTrue(PgpKey.parseKeys(source = armored).pgpKeyDetailsList.isEmpty())
+      assertTrue(PgpKey.parsePrivateKeys(armored).isEmpty())
+    }
+
+    assertTrue(protectedKey.hasValidSecretKeyMaterial())
+    assertTrue(unprotectedKey.hasValidSecretKeyMaterial())
+  }
+
+  @Test
+  fun testRejectsSecretKeyRingWithSingleKeyWithFakeProtection() = runBlocking {
+    val passphrase = "some strong pass phrase"
+    val protectedKey = PgpKey.create(email = "user@flowcrypt.test", passphrase = passphrase)
+    val unprotectedKey = PgpKey.decryptKey(protectedKey, Passphrase.fromPassword(passphrase))
+    val fakeKeys = makeSecretKeyRingWithFakeProtection(
+      unprotectedKey, SecretKeyPacket.USAGE_SHA1
+    ).secretKeys.asSequence().toList()
+    val protectedKeys = protectedKey.secretKeys.asSequence().toList()
+
+    val mixedRing = PGPSecretKeyRing(protectedKeys.dropLast(1) + fakeKeys.last())
+
+    assertFalse(mixedRing.hasValidSecretKeyMaterial())
   }
 
   @Test

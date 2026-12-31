@@ -38,6 +38,8 @@ import com.flowcrypt.email.database.entity.MessageEntity.Companion.LABEL_IDS_SEP
 import com.flowcrypt.email.extensions.isAppForegrounded
 import com.flowcrypt.email.extensions.java.lang.printStackTraceIfDebugOnly
 import com.flowcrypt.email.extensions.kotlin.toHex
+import com.flowcrypt.email.jetpack.workmanager.HandlePasswordProtectedMsgWorker
+import com.flowcrypt.email.jetpack.workmanager.MessagesSenderWorker
 import com.flowcrypt.email.jetpack.workmanager.sync.SyncDraftsWorker
 import com.flowcrypt.email.jetpack.workmanager.sync.UploadDraftsWorker
 import com.flowcrypt.email.service.MessagesNotificationManager
@@ -299,6 +301,38 @@ class MessagesViewModel(application: Application) : AccountViewModel(application
 
       if (needUpdateOutboxLabel) {
         updateOutboxMsgsCount(getActiveAccountSuspend())
+      }
+    }
+  }
+
+  /**
+   * Put a message that failed to send back in the queue. The message can be blocked while the user
+   * looks at the retry dialog, so it is queued only if its state is still the same as in
+   * [messageEntity].
+   */
+  fun retrySending(messageEntity: MessageEntity) {
+    val id = messageEntity.id ?: return
+    val oldState = messageEntity.msgState
+    val newState = when (oldState) {
+      MessageState.ERROR_SENDING_FAILED -> MessageState.QUEUED
+
+      MessageState.ERROR_COPY_NOT_SAVED_IN_SENT_FOLDER ->
+        MessageState.QUEUED_MAKE_COPY_IN_SENT_FOLDER
+
+      MessageState.ERROR_PASSWORD_PROTECTED -> MessageState.NEW_PASSWORD_PROTECTED
+
+      else -> return
+    }
+
+    viewModelScope.launch {
+      val changedRowsCount =
+        roomDatabase.msgDao().changeStateIfUnchanged(id, oldState.value, newState.value)
+      if (changedRowsCount == 0) return@launch
+
+      if (newState == MessageState.NEW_PASSWORD_PROTECTED) {
+        HandlePasswordProtectedMsgWorker.enqueue(getApplication())
+      } else {
+        MessagesSenderWorker.enqueue(getApplication())
       }
     }
   }

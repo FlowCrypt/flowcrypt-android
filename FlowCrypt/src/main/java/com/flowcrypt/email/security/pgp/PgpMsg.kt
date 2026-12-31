@@ -826,7 +826,6 @@ object PgpMsg {
     msgBlocks: Collection<MsgBlock>,
     skipAttachmentsRawData: Boolean = false
   ): ProcessedMimeMessageResult {
-    var isEncrypted = false
     val contentBlocks = mutableListOf<MsgBlock>()
     val resultBlocks = mutableListOf<MsgBlock>()
 
@@ -838,22 +837,11 @@ object PgpMsg {
     val keyIdOfSigningKeys = mutableSetOf<Long>()
     val alternativeContentResolver = AlternativeContentResolver()
 
-    filterBlocksViaTree(msgBlocks.toList()) { innerBlock ->
-      innerBlock.type in MsgBlock.Type.SIGNED_BLOCK_TYPES
-    }.forEach { pgpBlock ->
-      analyzeBlockForPgp(pgpBlock) { hasEncryptedContent, _, _, _, _ ->
-        if (!isEncrypted) {
-          isEncrypted = hasEncryptedContent
-        }
-      }
-    }
-
     val displayedBlocks = alternativeContentResolver.getDisplayedBlocks(msgBlocks.toList())
     displayedBlocks.filter { innerBlock ->
       innerBlock.type in MsgBlock.Type.SIGNED_BLOCK_TYPES
     }.forEach { pgpBlock ->
-      analyzeBlockForPgp(pgpBlock) { _,
-                                     hasSignedContent,
+      analyzeBlockForPgp(pgpBlock) { hasSignedContent,
                                      hasInvalidSignatures,
                                      keyIdsOfSigningKeys,
                                      verifiedSignaturesList ->
@@ -944,7 +932,7 @@ object PgpMsg {
         resultBlocks
       },
       verificationResult = VerificationResult(
-        hasEncryptedParts = isEncrypted,
+        hasEncryptedParts = hasEncryptedContent(msgBlocks),
         hasSignedParts = signedBlockCount > 0,
         hasMixedSignatures = hasMixedSignatures,
         isPartialSigned = isPartialSigned,
@@ -957,7 +945,6 @@ object PgpMsg {
   private fun analyzeBlockForPgp(
     block: MsgBlock,
     action: (
-      hasEncryptedContent: Boolean,
       hasSignedContent: Boolean,
       hasInvalidSignatures: Boolean,
       keyIdsOfSigningKeys: Set<Long>,
@@ -965,7 +952,6 @@ object PgpMsg {
     ) -> Unit
   ) {
     var hasSignedContent = false
-    var hasEncryptedContent = false
     var hasInvalidSignatures = false
     val keyIdsOfSigningKeys = mutableSetOf<Long>()
 
@@ -984,8 +970,6 @@ object PgpMsg {
 
       else -> null
     }
-
-    hasEncryptedContent = messageMetadata?.isEncrypted == true
 
     if (messageMetadata?.isSigned == true) {
       hasSignedContent = true
@@ -1008,7 +992,6 @@ object PgpMsg {
     }
 
     action.invoke(
-      hasEncryptedContent,
       hasSignedContent,
       hasInvalidSignatures,
       keyIdsOfSigningKeys,
@@ -1397,22 +1380,21 @@ object PgpMsg {
     )
   }
 
-  private fun filterBlocksViaTree(
-    blocks: List<MsgBlock>,
-    predicate: (MsgBlock) -> Boolean
-  ): List<MsgBlock> {
-    return mutableListOf<MsgBlock>().apply {
-      blocks.forEach { block ->
-        when {
-          block is AlternativeContentMsgBlock -> {
-            addAll(filterBlocksViaTree(block.allBlocks, predicate))
-          }
+  /**
+   * Checks the whole tree, because the decrypted text of nested blocks is shown and quoted too.
+   * For example, an encrypted block can be wrapped in an OpenPGP/MIME signed part, which isn't
+   * encrypted itself.
+   */
+  private fun hasEncryptedContent(blocks: Collection<MsgBlock>): Boolean = blocks.any { block ->
+    when (block) {
+      is AlternativeContentMsgBlock -> hasEncryptedContent(block.allBlocks)
 
-          predicate(block) -> {
-            add(block)
-          }
-        }
-      }
+      is DecryptedAndOrSignedContentMsgBlock ->
+        block.messageMetadata?.isEncrypted == true || hasEncryptedContent(block.blocks)
+
+      is SignedMsgBlock -> block.openPgpMetadata?.isEncrypted == true
+
+      else -> false
     }
   }
 
@@ -1550,6 +1532,12 @@ object PgpMsg {
           fmtMsgContentBlockAsHtml(content, FrameColor.GRAY),
           sanitizeHtmlStripAllTags(content)
         )
+      }
+
+      MsgBlock.Type.DECRYPT_ERROR -> {
+        // The content can be text decrypted without an integrity check, and such a block isn't
+        // reported as encrypted. So don't add it to the text that is used for quoting.
+        action.invoke(fmtMsgContentBlockAsHtml(content, FrameColor.PLAIN), null)
       }
 
       else -> {

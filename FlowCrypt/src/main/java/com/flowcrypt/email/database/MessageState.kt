@@ -45,7 +45,13 @@ enum class MessageState constructor(val value: Int) : Parcelable {
   PENDING_UPLOADING_DRAFT(25),
   PENDING_DELETING_DRAFT(26),
   PENDING_MOVE_TO_SPAM(27),
-  PENDING_MARK_AS_NOT_SPAM(28);
+  PENDING_MARK_AS_NOT_SPAM(28),
+
+  /**
+   * The message was encrypted before the app removed an invalid private key, so the owner of that
+   * key could be able to read it. Such a message must never be sent.
+   */
+  ERROR_ENCRYPTED_FOR_INVALID_KEY(29);
 
   companion object {
     @JvmStatic

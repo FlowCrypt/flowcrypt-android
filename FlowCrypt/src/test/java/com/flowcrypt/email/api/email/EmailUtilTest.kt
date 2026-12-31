@@ -13,16 +13,22 @@ import com.flowcrypt.email.database.entity.AccountEntity
 import com.flowcrypt.email.database.entity.MessageEntity
 import com.flowcrypt.email.model.MessageEncryptionType
 import com.flowcrypt.email.model.MessageType
+import com.flowcrypt.email.security.pgp.PgpDecryptAndOrVerify
 import jakarta.mail.Message
 import jakarta.mail.Multipart
 import jakarta.mail.Session
 import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeMessage
 import kotlinx.coroutines.runBlocking
+import org.bouncycastle.openpgp.PGPPublicKeyRingCollection
+import org.bouncycastle.openpgp.PGPSecretKeyRingCollection
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.pgpainless.PGPainless
+import org.pgpainless.key.protection.SecretKeyRingProtector
 import java.io.ByteArrayInputStream
 import java.time.Instant
 import java.time.LocalDate
@@ -87,6 +93,62 @@ class EmailUtilTest {
         .toLocalDate()
     )
     assertTrue(newMsg.getHeader("MIME-Version").first() == "1.0")
+  }
+
+  @Test
+  fun testHiddenQuoteOfEncryptedMessageIsOmittedFromStandardReply() {
+    for (messageType in listOf(MessageType.REPLY, MessageType.REPLY_ALL)) {
+      val info = genReplyInfo(messageType, isQuoteFromEncryptedMessage = true)
+      assertEquals(REPLY_TEXT, genReplyBody(info))
+    }
+  }
+
+  @Test
+  fun testHiddenQuoteOfStandardMessageIsAddedToStandardReply() {
+    for (messageType in listOf(MessageType.REPLY, MessageType.REPLY_ALL)) {
+      val info = genReplyInfo(messageType, isQuoteFromEncryptedMessage = false)
+      assertEquals(REPLY_TEXT + HIDDEN_QUOTE, genReplyBody(info))
+    }
+  }
+
+  @Test
+  fun testHiddenQuoteOfEncryptedMessageIsAddedToEncryptedReply() {
+    val info = genReplyInfo(MessageType.REPLY, isQuoteFromEncryptedMessage = true)
+      .copy(encryptionType = MessageEncryptionType.ENCRYPTED)
+    val key = PGPainless.getInstance().generateKey().simpleEcKeyRing("sender@flowcrypt.test")
+    val encryptedBody = genReplyBody(
+      info = info,
+      pubKeys = listOf(key.toCertificate().toAsciiArmoredString())
+    )
+    assertFalse(encryptedBody, encryptedBody.contains(HIDDEN_QUOTE))
+
+    val decryptionResult = PgpDecryptAndOrVerify.decryptAndOrVerifyWithResult(
+      srcInputStream = encryptedBody.byteInputStream(),
+      publicKeys = PGPPublicKeyRingCollection(emptyList()),
+      secretKeys = PGPSecretKeyRingCollection(listOf(key.pgpSecretKeyRing)),
+      protector = SecretKeyRingProtector.unprotectedKeys()
+    )
+    val decryptedBody = decryptionResult.content?.toString(Charsets.UTF_8.name())
+    assertEquals(REPLY_TEXT + HIDDEN_QUOTE, decryptedBody)
+  }
+
+  private fun genReplyInfo(messageType: Int, isQuoteFromEncryptedMessage: Boolean) =
+    OutgoingMessageInfo(
+      msg = REPLY_TEXT,
+      from = InternetAddress("sender@flowcrypt.test"),
+      encryptionType = MessageEncryptionType.STANDARD,
+      messageType = messageType,
+      quotedTextForReply = HIDDEN_QUOTE,
+      isQuoteFromEncryptedMessage = isQuoteFromEncryptedMessage
+    )
+
+  private fun genReplyBody(info: OutgoingMessageInfo, pubKeys: List<String>? = null): String {
+    val replyToMsg = MimeMessage(
+      Session.getInstance(Properties()),
+      REPLY_TO_MIME_MESSAGE.byteInputStream()
+    )
+    val reply = EmailUtil.genReplyMessage(replyToMsg = replyToMsg, info = info, pubKeys = pubKeys)
+    return (reply.content as Multipart).getBodyPart(0).content as String
   }
 
   @Test
@@ -158,6 +220,9 @@ class EmailUtilTest {
   }
 
   companion object {
+    private const val REPLY_TEXT = "Reply text"
+    private const val HIDDEN_QUOTE = "\n\nOn some day someone wrote:\n> Quoted text"
+
     private val REPLY_TO_MIME_MESSAGE = """
     Content-Type: text/plain; charset="UTF-8"
     To: receiver@receiver.com

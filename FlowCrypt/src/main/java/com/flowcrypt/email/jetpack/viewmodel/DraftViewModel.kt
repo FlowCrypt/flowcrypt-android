@@ -25,6 +25,7 @@ import com.flowcrypt.email.database.entity.MessageEntity
 import com.flowcrypt.email.extensions.toast
 import com.flowcrypt.email.jetpack.workmanager.sync.DeleteDraftsWorker
 import com.flowcrypt.email.jetpack.workmanager.sync.UploadDraftsWorker
+import com.flowcrypt.email.security.InvalidPrivateKeysCleaner
 import com.flowcrypt.email.security.KeyStoreCryptoManager
 import com.flowcrypt.email.security.pgp.PgpDecryptAndOrVerify
 import com.flowcrypt.email.util.CacheManager
@@ -188,6 +189,8 @@ class DraftViewModel(
   private suspend fun prepareAndSaveDraftForUploading(outgoingMessageInfo: OutgoingMessageInfo): Result<Boolean> =
     withContext(Dispatchers.IO) {
       try {
+        InvalidPrivateKeysCleaner.clean(getApplication())
+
         val activeAccount = getActiveAccountSuspend()
           ?: return@withContext Result.success(false)
 

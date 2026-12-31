@@ -12,7 +12,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
 import android.view.ContextMenu
 import android.view.LayoutInflater
 import android.view.Menu
@@ -28,6 +27,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.graphics.BlendModeColorFilterCompat
 import androidx.core.graphics.BlendModeCompat
 import androidx.core.view.MenuHost
@@ -109,14 +109,14 @@ import com.flowcrypt.email.ui.adapter.AutoCompleteResultRecyclerViewAdapter
 import com.flowcrypt.email.ui.adapter.FromAddressesAdapter
 import com.flowcrypt.email.ui.adapter.RecipientChipRecyclerViewAdapter
 import com.flowcrypt.email.ui.adapter.recyclerview.itemdecoration.MarginItemDecoration
+import com.flowcrypt.email.util.AttachmentSizeUtils
 import com.flowcrypt.email.util.EmailSignatureUtil
 import com.flowcrypt.email.util.FileAndDirectoryUtils
 import com.flowcrypt.email.util.GeneralUtil
-import com.flowcrypt.email.util.LogsUtil
 import com.flowcrypt.email.util.SharedPreferencesHelper
+import com.flowcrypt.email.util.SharedAttachmentsLoader
 import com.flowcrypt.email.util.UIUtil
 import com.flowcrypt.email.util.exception.DecryptionException
-import com.flowcrypt.email.util.exception.ExceptionUtil
 import com.flowcrypt.email.util.exception.NoKeyAvailableException
 import com.flowcrypt.email.util.exception.SavePrivateKeyToDatabaseException
 import com.google.android.flexbox.FlexDirection
@@ -133,7 +133,6 @@ import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.pgpainless.key.OpenPgpV4Fingerprint
 import org.pgpainless.util.Passphrase
 import java.io.File
-import java.io.IOException
 import java.io.InvalidObjectException
 
 
@@ -148,7 +147,6 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
   override fun inflateBinding(inflater: LayoutInflater, container: ViewGroup?) =
     FragmentCreateMessageBinding.inflate(inflater, container, false)
 
-  private lateinit var draftCacheDir: File
 
   private val args by navArgs<CreateMessageFragmentArgs>()
   private val accountAliasesViewModel: AccountAliasesViewModel by viewModels()
@@ -261,7 +259,7 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       override fun onPreviewClick(attachmentInfo: AttachmentInfo) {
         if (attachmentInfo.uri != null) {
           val intent = GeneralUtil.genViewAttachmentIntent(
-            uri = attachmentInfo.uri,
+            uri = getUriForPreview(attachmentInfo.uri),
             attachmentInfo = attachmentInfo,
             useCommonPattern = SharedPreferencesHelper.getBoolean(
               sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext()),
@@ -309,8 +307,6 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
     )
     fromAddressesAdapter?.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
     fromAddressesAdapter?.setUseKeysInfo(composeMsgViewModel.msgEncryptionType === MessageEncryptionType.ENCRYPTED)
-
-    initDraftCacheDir(context)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -324,8 +320,10 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
           args.messageType in arrayOf(
             MessageType.REPLY,
             MessageType.REPLY_ALL
-          )
+          ) && args.serviceInfo?.systemMsg == null
         },
+        isQuoteFromEncryptedMessage =
+          args.incomingMessageInfo?.encryptionType == MessageEncryptionType.ENCRYPTED,
         draftThreadId = if (args.incomingMessageInfo?.msgEntity?.isDraft == true) {
           args.incomingMessageInfo?.msgEntity?.threadId
         } else null
@@ -601,8 +599,8 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
           Intent.ACTION_SEND_MULTIPLE,
         )
       ) {
-        this.extraActionInfo = ExtraActionInfo.parseExtraActionInfo(requireContext(), intent)
-        addAttachmentsFromExtras()
+        this.extraActionInfo = ExtraActionInfo.parseExtraActionInfo(intent)
+        composeMsgViewModel.loadSharedAttachments(extraActionInfo?.attachmentUris ?: emptyList())
       } else {
         args.incomingMessageInfo?.localFolder?.let {
           this.folderType = FoldersManager.getFolderType(it)
@@ -611,64 +609,6 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
         this.args.serviceInfo?.atts?.let {
           composeMsgViewModel.addAttachments(it)
         }
-      }
-    }
-  }
-
-  private fun initDraftCacheDir(context: Context) {
-    draftCacheDir = File(context.cacheDir, Constants.DRAFT_CACHE_DIR)
-
-    if (draftCacheDir.exists()) {
-      if (!draftCacheDir.mkdir()) {
-        Log.e(TAG, "Create cache directory " + draftCacheDir.name + " failed!")
-      }
-    }
-  }
-
-  private fun addAttachmentsFromExtras() {
-    val sizeWarningMsg = getString(
-      R.string.template_warning_max_total_attachments_size,
-      FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
-    )
-
-    extraActionInfo?.atts?.filter {
-      //we skip attachments that have SCHEME_FILE as prohibited(unsafe)
-      !ContentResolver.SCHEME_FILE.equals(it.uri?.scheme, ignoreCase = true)
-    }?.forEach { attachmentInfo ->
-      val uri = attachmentInfo.uri ?: return@forEach
-      if (hasAbilityToAddAtt(attachmentInfo)) {
-        val fileName = attachmentInfo.getSafeName()
-        var draftAtt = try {
-          FileAndDirectoryUtils.getFileInsideDir(draftCacheDir, fileName)
-        } catch (e: IOException) {
-          LogsUtil.d(TAG, "Rejected unsafe attachment name", e)
-          return@forEach
-        }
-
-        draftAtt = if (draftAtt.exists()) {
-          FileAndDirectoryUtils.createFileWithIncreasedIndex(draftCacheDir, fileName)
-        } else {
-          draftAtt
-        }
-
-        try {
-          requireContext().contentResolver.openInputStream(uri)?.use { inputStream ->
-            FileUtils.copyInputStreamToFile(inputStream, draftAtt)
-            composeMsgViewModel.addAttachments(
-              listOf(attachmentInfo.copy(uri = Uri.fromFile(draftAtt)))
-            )
-          }
-        } catch (e: IOException) {
-          e.printStackTrace()
-          ExceptionUtil.handleError(e)
-          if (!draftAtt.delete()) {
-            LogsUtil.d(TAG, "Deleting ${draftAtt.name} failed!")
-          }
-        }
-
-      } else {
-        toast(sizeWarningMsg, Toast.LENGTH_SHORT)
-        return@forEach
       }
     }
   }
@@ -788,6 +728,10 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       if ((fromAddressesAdapter?.count ?: 0) > 1) {
         binding?.spinnerFrom?.performClick()
       }
+    }
+
+    binding?.imageButtonCancelLoadingAttachments?.setOnClickListener {
+      composeMsgViewModel.cancelSharedAttachmentsLoading()
     }
 
     binding?.imageButtonAdditionalRecipientsVisibility?.setOnClickListener {
@@ -1038,13 +982,7 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       if (hasAbilityToAddAtt(attachmentInfo)) {
         composeMsgViewModel.addAttachments(listOf(attachmentInfo))
       } else {
-        showInfoSnackbar(
-          requireView(), getString(
-            R.string.template_warning_max_total_attachments_size,
-            FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
-          ),
-          Snackbar.LENGTH_LONG
-        )
+        showInfoSnackbar(requireView(), getSizeLimitWarning(), Snackbar.LENGTH_LONG)
       }
     }
 
@@ -1058,11 +996,28 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
    * @return true if the attachment can be added, otherwise false.
    */
   private fun hasAbilityToAddAtt(newAttInfo: AttachmentInfo?): Boolean {
-    val existedAttsSize =
-      (composeMsgViewModel.attachmentsStateFlow.value.sumOf { it.encodedSize.toInt() })
-    val newAttSize = newAttInfo?.encodedSize?.toInt() ?: 0
-    return (existedAttsSize + newAttSize) < Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES
+    return AttachmentSizeUtils.canAddAttachment(
+      composeMsgViewModel.attachmentsStateFlow.value, newAttInfo
+    )
   }
+
+  /**
+   * Shared attachments are kept as files in the private cache. Other apps can't read them there, and
+   * Android doesn't allow sending file:// URIs to other apps.
+   */
+  private fun getUriForPreview(uri: Uri): Uri {
+    val path = uri.path
+    return if (ContentResolver.SCHEME_FILE.equals(uri.scheme, ignoreCase = true) && path != null) {
+      FileProvider.getUriForFile(requireContext(), Constants.FILE_PROVIDER_AUTHORITY, File(path))
+    } else {
+      uri
+    }
+  }
+
+  private fun getSizeLimitWarning(): String = getString(
+    R.string.template_warning_max_total_attachments_size,
+    FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
+  )
 
 
   /**
@@ -1228,13 +1183,7 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       }
       attachmentInfo?.let { composeMsgViewModel.addAttachments(listOf(it)) }
     } else {
-      showInfoSnackbar(
-        view, getString(
-          R.string.template_warning_max_total_attachments_size,
-          FileUtils.byteCountToDisplaySize(Constants.MAX_TOTAL_ATTACHMENT_SIZE_IN_BYTES)
-        ),
-        Snackbar.LENGTH_LONG
-      )
+      showInfoSnackbar(view, getSizeLimitWarning(), Snackbar.LENGTH_LONG)
     }
   }
 
@@ -1405,6 +1354,24 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
     }
 
     launchAndRepeatWithViewLifecycle {
+      composeMsgViewModel.sharedAttachmentsLoadingStateFlow.collect { isLoading ->
+        binding?.layoutLoadingAttachments?.visibleOrGone(isLoading)
+      }
+    }
+
+    launchAndRepeatWithViewLifecycle {
+      composeMsgViewModel.rejectedSharedAttachmentsFlow.collect { result ->
+        toast(
+          if (result is SharedAttachmentsLoader.Result.SizeLimitExceeded) {
+            getSizeLimitWarning()
+          } else {
+            getString(R.string.can_not_attach_this_file)
+          }
+        )
+      }
+    }
+
+    launchAndRepeatWithViewLifecycle {
       composeMsgViewModel.initSignatureStateFlow.collect {
         when (it.status) {
           Result.Status.SUCCESS -> {
@@ -1549,6 +1516,11 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
    * @return true if all information is correct, false otherwise.
    */
   private fun isDataCorrect(): Boolean {
+    if (composeMsgViewModel.sharedAttachmentsLoadingStateFlow.value) {
+      toast(R.string.loading_attachments_please_wait)
+      return false
+    }
+
     if (fromAddressesAdapter?.isEnabled(
         binding?.spinnerFrom?.selectedItemPosition ?: Spinner.INVALID_POSITION
       ) == false
@@ -1872,7 +1844,11 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
       if (composeMsgViewModel.attachmentsStateFlow.value.none {
           it.name == key.name && it.encodedSize == key.encodedSize
         }) {
-        composeMsgViewModel.addAttachments(listOf(key))
+        if (hasAbilityToAddAtt(key)) {
+          composeMsgViewModel.addAttachments(listOf(key))
+        } else {
+          showInfoSnackbar(view, getSizeLimitWarning(), Snackbar.LENGTH_LONG)
+        }
       }
     }
   }
@@ -1929,7 +1905,7 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
                 R.string.no_conn_msg_sent_later
               }
             )
-            FileAndDirectoryUtils.cleanDir(draftCacheDir)
+            FileAndDirectoryUtils.cleanDir(File(requireContext().cacheDir, Constants.DRAFT_CACHE_DIR))
             activity?.finish()
           }
 
@@ -2230,8 +2206,6 @@ class CreateMessageFragment : BaseFragment<FragmentCreateMessageBinding>(),
   }
 
   companion object {
-    private val TAG = CreateMessageFragment::class.java.simpleName
-
     private const val EMAIL = "email"
 
     private val REQUEST_KEY_CHOOSE_PUBLIC_KEY = GeneralUtil.generateUniqueExtraKey(

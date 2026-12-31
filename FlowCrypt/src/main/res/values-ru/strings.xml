@@ -653,4 +653,11 @@
         <item quantity="few">Черновики(%1$d)</item>
         <item quantity="many">Черновики(%1$d)</item>
     </plurals>
+    <string name="loading_attachments_please_wait">Загрузка вложений, пожалуйста, подождите</string>
+    <string name="invalid_private_keys_removed">Удалены недействительные приватные ключи</string>
+    <string name="warning_invalid_private_keys_removed">FlowCrypt удалил приватные ключи, которые не были защищены вашей ключевой фразой: %1$s. Если вы не добавляли их сами, их владелец может прочитать зашифрованные сообщения, которые вы отправили, пока эти ключи были в приложении. Пожалуйста, обратитесь в службу поддержки.</string>
+    <string name="not_sent_encrypted_for_invalid_key">Не отправлено: может быть зашифровано для удалённого ключа</string>
+    <string name="open_message">Открыть сообщение</string>
+    <string name="warning_message_encrypted_for_invalid_key">Это сообщение не отправлено. Оно было зашифровано до того, как приложение удалило ключ, который может быть не вашим, поэтому владелец этого ключа мог бы его прочитать. Откройте сообщение, скопируйте нужный текст и создайте новое сообщение.</string>
+    <string name="fingerprint_of_key">Отпечаток: %1$s</string>
 </resources>

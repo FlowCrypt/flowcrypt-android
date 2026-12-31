@@ -303,6 +303,38 @@
                 app:srcCompat="@drawable/ic_more_horiz_black_24dp"
                 tools:visibility="visible" />
 
+            <LinearLayout
+                android:id="@+id/layoutLoadingAttachments"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/default_margin_content_large"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone"
+                tools:visibility="visible">
+
+                <ProgressBar
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/default_margin_content_small"
+                    android:layout_weight="1"
+                    android:text="@string/loading_attachments_please_wait" />
+
+                <ImageButton
+                    android:id="@+id/imageButtonCancelLoadingAttachments"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cancel"
+                    android:padding="@dimen/default_margin_content_small"
+                    app:srcCompat="@drawable/ic_clear" />
+            </LinearLayout>
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rVAttachments"
                 android:layout_marginTop="@dimen/default_margin_content_large"
