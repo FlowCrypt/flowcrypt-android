@@ -75,14 +75,19 @@ blocks:
 
             # store app cache
             - echo "Store the app cache"
-            - cache has_key $APP_GRADLE_CACHE || cache store $APP_GRADLE_CACHE .gradle
+            - cache has_key $APP_GRADLE_CACHE || cache store --cleanup-by ACCESS_TIME $APP_GRADLE_CACHE .gradle
 
             # clean and store global cache
             - echo "Store the global cache"
             - find ~/.gradle/caches/ -name "*.lock" -type f -delete # https://medium.com/cirruslabs/mastering-gradle-caching-and-incremental-builds-37eb1af7fcde
-            - cache has_key $ANDROID_SDK_CACHE || cache store $ANDROID_SDK_CACHE $ANDROID_HOME
-            - cache has_key gradle-wrapper || cache store gradle-wrapper ~/.gradle/wrapper
-            - cache has_key gradle-cache-$GRADLE_SUM || cache store gradle-cache-$GRADLE_SUM ~/.gradle/caches
+            - |
+              if [ -f "$ANDROID_HOME/.ci-sdk-slim-ready" ]; then
+                cache has_key $ANDROID_SDK_CACHE || cache store --cleanup-by ACCESS_TIME $ANDROID_SDK_CACHE $ANDROID_HOME
+              else
+                echo "Skipping $ANDROID_SDK_CACHE store: Android SDK install is incomplete."
+              fi
+            - cache has_key gradle-wrapper || cache store --cleanup-by ACCESS_TIME gradle-wrapper ~/.gradle/wrapper
+            - cache has_key gradle-cache-$GRADLE_SUM || cache store --cleanup-by ACCESS_TIME gradle-cache-$GRADLE_SUM ~/.gradle/caches
 
   - name: 'Code Quality & Unit Tests'
     dependencies: [ ]
@@ -205,8 +210,13 @@ blocks:
             # export tests result if needed
             - ./script/ci-publish-test-results.sh
 
-            # store full android sdk cache if not present
-            - cache has_key $ANDROID_SDK_CACHE || cache store $ANDROID_SDK_CACHE $ANDROID_HOME || true
+            # store full android sdk cache only when installation completed
+            - |
+              if [ -f "$ANDROID_HOME/.ci-sdk-full-ready" ]; then
+                cache has_key $ANDROID_SDK_CACHE || cache store --cleanup-by ACCESS_TIME $ANDROID_SDK_CACHE $ANDROID_HOME || true
+              else
+                echo "Skipping $ANDROID_SDK_CACHE store: Android SDK install is incomplete."
+              fi
 
             # do additional actions if needed
             - ./script/ci-after-success-actions-for-instrumentation-tests.sh
