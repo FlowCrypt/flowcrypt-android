@@ -448,6 +448,10 @@ easylauncher {
   }
 }
 
+tasks.withType<Test>().configureEach {
+  maxHeapSize = "1024m"
+}
+
 tasks.register("checkCorrectBranch") {
   description = "Fails if the current git branch is not master"
   val branchName = gitBranchName
